@@ -198,7 +198,7 @@ app.get(["/", "/replicaradio", "/replicaradio/"], ah(async (req, res) => {
   const proto = esHttps(req) ? "https" : "http";
   const host = req.get("host");
   const origin = `${proto}://${host}`;
-  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=14`;
+  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=15`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/<head([^>]*)>/i, '<head$1><base href="https://www.knation.com.ar/">');
   } else {

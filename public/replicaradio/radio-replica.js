@@ -955,16 +955,16 @@
 
       // Prototipo PJAX exclusivo de /replicaradio: intercepta links de categorías/productos sin recargar el <audio>
       const link = ev.target.closest("a[href]");
-      if (link && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && link.target !== "_blank") {
+      if (link && !ev.defaultPrevented && ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && link.target !== "_blank" && !link.hasAttribute("download") && !link.closest(".kn-rr-drawer, .kn-rr-dj")) {
         const href = link.getAttribute("href") || "";
-        if (!href || href.startsWith("#") || href.startsWith("mailto:") || href.startsWith("tel:") || href.startsWith("javascript:")) return;
+        if (!href || href.startsWith("#") || href.startsWith("mailto:") || href.startsWith("tel:") || href.startsWith("javascript:") || href.startsWith("https://wa.me") || href.startsWith("whatsapp:")) return;
         let urlObj;
         try { urlObj = new URL(link.href); } catch { return; }
         const esTienda = /(^|\.)knation\.com\.ar$/i.test(urlObj.hostname);
         const esCheckoutOAuth = /^\/(checkout|account|cart|comprar|ingresar)/i.test(urlObj.pathname);
         if (esTienda && !esCheckoutOAuth) {
           ev.preventDefault();
-          navegarPjax(urlObj.pathname + urlObj.search, true);
+          navegarPjax(urlObj.pathname + urlObj.search);
         }
       }
     });
@@ -1016,42 +1016,178 @@
       } finally { btn.disabled = false; }
     });
 
-    // ── 9. Prototipo de navegación parcial PJAX dentro de /replicaradio ──
-    async function navegarPjax(ruta, empujarHistorial) {
+    // ── 9. Navegación PJAX con historial real ──
+    // El botón Atrás/Adelante del celular vuelve a la página anterior (con su scroll exacto) sin cortar el audio.
+    // Funciona en la réplica (/replicaradio?pjax=...) y queda lista para knation.com.ar (rutas reales, mismo dominio).
+    const modoTienda = /(^|\.)knation\.com\.ar$/i.test(window.location.hostname);
+    try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch {}
+    const snapshotsPjax = new Map(); // key -> { nodos, title, scrollY } (nodos reales: conservan sliders y listeners)
+    const MAX_SNAPSHOTS = 15;
+    let seqNav = 0;
+    let seqKey = 0;
+    const nuevaKey = () => `k${Date.now().toString(36)}${(++seqKey).toString(36)}`;
+
+    function rutaDesdeUrl() {
+      const u = new URL(window.location.href);
+      if (modoTienda) return (u.pathname + u.search) || "/";
+      return u.searchParams.get("pjax") || "/";
+    }
+    function urlParaRuta(ruta) {
+      if (modoTienda) return new URL(ruta, window.location.origin).href;
+      const u = new URL(window.location.href);
+      if (!ruta || ruta === "/") u.searchParams.delete("pjax"); else u.searchParams.set("pjax", ruta);
+      // URL ABSOLUTA: con <base href="https://www.knation.com.ar/"> una ruta relativa se resolvía contra otro
+      // dominio y pushState tiraba SecurityError en silencio (por eso Atrás cerraba la página y cortaba el audio)
+      return u.href;
+    }
+
+    let keyActual = nuevaKey();
+    let contenidoKey = keyActual; // key cuyo contenido está realmente pintado en pjaxMain
+    const rutaInicial = rutaDesdeUrl();
+    try { history.replaceState({ knPjax: true, ruta: rutaInicial, key: keyActual }, "", window.location.href); } catch {}
+
+    function guardarSnapshotActual() {
+      if (!contenidoKey) return;
+      snapshotsPjax.delete(contenidoKey);
+      snapshotsPjax.set(contenidoKey, {
+        nodos: Array.from(pjaxMain.childNodes),
+        title: document.title,
+        scrollY: window.scrollY
+      });
+      while (snapshotsPjax.size > MAX_SNAPSHOTS) snapshotsPjax.delete(snapshotsPjax.keys().next().value);
+    }
+
+    function scrollA(y) {
+      const ir = () => window.scrollTo(0, Math.max(0, y || 0));
+      ir();
+      requestAnimationFrame(ir);
+      setTimeout(ir, 150); // por si las imágenes cambian el alto al terminar de pintar
+    }
+
+    function activarImagenesLazy(raiz) {
+      try {
+        if (window.lazySizes && window.lazySizes.loader) { window.lazySizes.loader.checkElems(); return; }
+      } catch {}
+      raiz.querySelectorAll("img[data-src]").forEach((img) => {
+        const src = img.getAttribute("src") || "";
+        if (!src || src.startsWith("data:")) img.src = img.dataset.src;
+        if (img.dataset.srcset && !img.getAttribute("srcset")) img.srcset = img.dataset.srcset;
+      });
+    }
+
+    function extraerContenido(html) {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const hDoc = doc.querySelector("header.js-head-main, header[data-store='head']");
+      const fDoc = doc.querySelector("footer, .js-footer");
+      const nodos = [];
+      let cur = hDoc ? hDoc.nextSibling : doc.body.firstChild;
+      while (cur && cur !== fDoc) {
+        const next = cur.nextSibling;
+        if (cur.nodeType === 1 && cur.tagName !== "SCRIPT") nodos.push(document.adoptNode(cur));
+        cur = next;
+      }
+      return { nodos, title: doc.title || "" };
+    }
+
+    let toastNavTimer = null;
+    function avisoNav(texto) {
+      let t = document.getElementById("kn-rr-toast-nav");
+      if (!t) {
+        t = document.createElement("div");
+        t.id = "kn-rr-toast-nav";
+        t.style.cssText = "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:10002;background:rgba(17,24,39,.92);color:#fff;font-size:12.5px;font-weight:600;padding:8px 14px;border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,.25);max-width:90vw;text-align:center";
+        document.body.appendChild(t);
+      }
+      t.textContent = texto;
+      t.style.display = "block";
+      clearTimeout(toastNavTimer);
+      toastNavTimer = setTimeout(() => { t.style.display = "none"; }, 3200);
+    }
+
+    async function cargarRuta(ruta, key, scrollY = 0) {
+      const miNav = ++seqNav;
       pjaxBar.classList.add("cargando");
       try {
-        const r = await fetch(`${rrOrigin}/api/public/replicaradio/pagina?ruta=${encodeURIComponent(ruta)}`);
-        if (!r.ok) throw new Error("Error cargando página");
+        const url = modoTienda ? ruta : `${rrOrigin}/api/public/replicaradio/pagina?ruta=${encodeURIComponent(ruta)}`;
+        const r = await fetch(url, { credentials: modoTienda ? "same-origin" : "omit" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const html = await r.text();
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const hDoc = doc.querySelector("header.js-head-main, header[data-store='head']");
-        const fDoc = doc.querySelector("footer, .js-footer");
-        const frag = document.createDocumentFragment();
-        let cur = hDoc ? hDoc.nextSibling : doc.body.firstChild;
-        while (cur && cur !== fDoc) {
-          const next = cur.nextSibling;
-          if (cur.nodeType === 1 && cur.tagName !== "SCRIPT") frag.appendChild(cur);
-          cur = next;
-        }
-        pjaxMain.innerHTML = "";
-        pjaxMain.appendChild(frag);
-        if (doc.title) document.title = doc.title;
-        if (empujarHistorial) {
-          const nuevaUrl = new URL(window.location.href);
-          nuevaUrl.searchParams.set("pjax", ruta);
-          window.history.pushState({ pjaxRuta: ruta }, "", nuevaUrl.pathname + nuevaUrl.search);
-        }
-        window.scrollTo({ top: 0, behavior: "instant" });
+        if (miNav !== seqNav) return; // el usuario ya navegó a otra parte mientras cargaba
+        const { nodos, title } = extraerContenido(html);
+        pjaxMain.replaceChildren(...nodos);
+        contenidoKey = key;
+        if (title) document.title = title;
+        activarImagenesLazy(pjaxMain);
+        scrollA(scrollY);
       } catch {
-        // Si fallara el proxy parcial, no corta el audio
+        if (miNav !== seqNav) return;
+        if (modoTienda) { window.location.assign(ruta); return; } // en la tienda real: navegación normal como último recurso
+        avisoNav("No se pudo cargar esa sección. Probá de nuevo.");
       } finally {
-        pjaxBar.classList.remove("cargando");
+        if (miNav === seqNav) pjaxBar.classList.remove("cargando");
       }
     }
 
+    function navegarPjax(ruta) {
+      guardarSnapshotActual();
+      keyActual = nuevaKey();
+      // pushState SINCRÓNICO dentro del toque del usuario: Chrome Android saltea al tocar Atrás
+      // las entradas de historial creadas sin gesto (por ejemplo, después de un fetch lento)
+      try {
+        history.pushState({ knPjax: true, ruta, key: keyActual }, "", urlParaRuta(ruta));
+      } catch (err) {
+        console.warn("[K-Nation Radio] pushState falló:", err);
+      }
+      cargarRuta(ruta, keyActual, 0);
+    }
+
     window.addEventListener("popstate", (ev) => {
-      const ruta = (ev.state && ev.state.pjaxRuta) || new URLSearchParams(window.location.search).get("pjax") || "/";
-      navegarPjax(ruta, false);
+      const st = ev.state;
+      guardarSnapshotActual();
+      const ruta = (st && st.knPjax && st.ruta) || rutaDesdeUrl();
+      keyActual = (st && st.knPjax && st.key) || nuevaKey();
+      if (!st || !st.knPjax) {
+        try { history.replaceState({ knPjax: true, ruta, key: keyActual }, "", window.location.href); } catch {}
+      }
+      const snap = snapshotsPjax.get(keyActual);
+      if (snap) {
+        // Vuelta instantánea: mismos nodos (sliders, imágenes ya cargadas) y mismo punto de scroll
+        ++seqNav;
+        pjaxBar.classList.remove("cargando");
+        pjaxMain.replaceChildren(...snap.nodos);
+        contenidoKey = keyActual;
+        if (snap.title) document.title = snap.title;
+        scrollA(snap.scrollY);
+        return;
+      }
+      cargarRuta(ruta, keyActual, 0);
+    });
+
+    // Buscador de la tienda (formularios GET) también por PJAX para no cortar el audio
+    document.addEventListener("submit", (ev) => {
+      const form = ev.target;
+      if (!(form instanceof HTMLFormElement) || ev.defaultPrevented) return;
+      if (form.closest(".kn-rr-drawer, .kn-rr-dj, .kn-rr-head-wrap")) return;
+      if ((form.getAttribute("method") || "get").toLowerCase() !== "get") return;
+      let accion;
+      try { accion = new URL(form.action || window.location.href); } catch { return; }
+      if (!/(^|\.)knation\.com\.ar$/i.test(accion.hostname)) return;
+      if (/^\/(checkout|account|cart|comprar|ingresar)/i.test(accion.pathname)) return;
+      const params = new URLSearchParams(new FormData(form));
+      accion.search = params.toString();
+      ev.preventDefault();
+      navegarPjax(accion.pathname + accion.search);
+    });
+
+    // Si recargan la réplica estando en una sección (?pjax=...), la mostramos directamente
+    if (!modoTienda && rutaInicial !== "/") {
+      contenidoKey = null;
+      cargarRuta(rutaInicial, keyActual, 0);
+    }
+
+    // Si el navegador restaura la página desde bfcache (ej. volvió del checkout), retomamos la señal
+    window.addEventListener("pageshow", (ev) => {
+      if (ev.persisted && reproduciendo && audioEl.paused) conectarStreamFresco();
     });
 
     // ── 10. Consola DJ flotante (solo si ?dj=1) ──
