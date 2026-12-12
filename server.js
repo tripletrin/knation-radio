@@ -92,6 +92,12 @@ app.post(
   }
 );
 
+app.options("/api/public/replicaradio/audio", (_req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+  res.status(204).end();
+});
+
 app.options("/api/public/replicaradio/*", (req, res) => {
   aplicarCors(req, res);
   res.status(204).end();
@@ -192,7 +198,7 @@ app.get(["/", "/replicaradio", "/replicaradio/"], ah(async (req, res) => {
   const proto = esHttps(req) ? "https" : "http";
   const host = req.get("host");
   const origin = `${proto}://${host}`;
-  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=13`;
+  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=14`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/<head([^>]*)>/i, '<head$1><base href="https://www.knation.com.ar/">');
   } else {

@@ -244,7 +244,7 @@
       .kn-rr-tit { font-size: 14px; }
       .kn-rr-player { padding: 10px 11px; }
       .kn-rr-play-lg { width: 42px; height: 42px; }
-      .kn-rr-eq, .kn-rr-vol { display: none; }
+      .kn-rr-eq, .kn-rr-vol, .kn-rr-ctrl { display: none; }
       .kn-rr-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
       .kn-rr-btn { text-align: center; padding: 7px 8px; font-size: 12px; }
       .kn-rr-sched { padding: 9px 11px; }
@@ -562,11 +562,15 @@
     drawer.insertAdjacentElement("afterend", pjaxMain);
     for (const n of nodosMover) pjaxMain.appendChild(n);
 
-    // ── 5. Motor <audio> nativo (pantalla apagada y 2° plano en Android/iOS) + Media Session API ──
-    const audioEl = new Audio();
+    // ── 5. Motor <audio> nativo en DOM (sin crossOrigin para evitar muteo WebKit/Blink en Android/iOS) + Media Session API ──
+    const audioEl = document.createElement("audio");
+    audioEl.id = "kn-rr-audio-el";
     audioEl.preload = "none";
-    audioEl.crossOrigin = "anonymous";
-    audioEl.volume = volInicial / 100;
+    audioEl.setAttribute("playsinline", "");
+    audioEl.setAttribute("webkit-playsinline", "");
+    audioEl.style.display = "none";
+    try { audioEl.volume = (volInicial > 0 ? volInicial : 80) / 100; } catch { /* iOS controla volumen por hardware */ }
+    headWrap.appendChild(audioEl);
 
     const miniEl = document.getElementById("kn-rr-mini");
     const cardEl = document.getElementById("kn-rr-card");
@@ -582,8 +586,12 @@
     const coverImgEl = document.getElementById("kn-rr-cover-img");
 
     let reproduciendo = false;
+    let audioSonandoReal = false;
     let reconectTimer = null;
     let timerReloj = null;
+    let timerWatchdogAudio = null;
+    let ultimoCurrentTime = 0;
+    let ultimoAvanceTs = 0;
     let aireActual = {
       programa: "K-Nation Radio 24/7",
       titulo: "K-Nation Radio · En vivo",
@@ -632,7 +640,7 @@
             { src: logoRadioUrl, sizes: "406x420", type: "image/webp" }
           ]
         });
-        navigator.mediaSession.playbackState = reproduciendo ? "playing" : "paused";
+        navigator.mediaSession.playbackState = (reproduciendo && audioSonandoReal) ? "playing" : "paused";
       } catch { /* navegador sin MediaMetadata completo */ }
     }
 
@@ -655,12 +663,33 @@
     }
 
     function conectarStreamFresco() {
+      audioSonandoReal = false;
+      ultimoCurrentTime = 0;
+      ultimoAvanceTs = Date.now();
       const sep = streamAudioUrl.includes("?") ? "&" : "?";
+      try {
+        audioEl.pause();
+      } catch {}
+      audioEl.muted = false;
+      const vActual = Number(volInp.value);
+      const vSeguro = (!Number.isNaN(vActual) && vActual > 0) ? vActual : 80;
+      if (vActual === 0) {
+        volInp.value = "80";
+        try { localStorage.setItem(KEY_VOL, "80"); } catch {}
+      }
+      try { audioEl.volume = vSeguro / 100; } catch { /* iOS */ }
       audioEl.src = `${streamAudioUrl}${sep}live=${Date.now()}`;
-      audioEl.volume = (Number(volInp.value) || 0) / 100;
+      try { audioEl.load(); } catch {}
       const p = audioEl.play();
       if (p && typeof p.catch === "function") {
-        p.catch(() => {
+        p.catch((err) => {
+          // Si fue bloqueo de gesto o red momentánea, reintentamos o avisamos
+          if (err && err.name === "NotAllowedError") {
+            reproduciendo = false;
+            nowLblEl.textContent = "Tocá ▶ para activar audio";
+            actualizarPlayUI();
+            return;
+          }
           if (reproduciendo) programarReconexion();
         });
       }
@@ -668,17 +697,36 @@
 
     function programarReconexion() {
       if (!reproduciendo || reconectTimer) return;
+      audioSonandoReal = false;
       nowLblEl.textContent = "Reconectando señal…";
       reconectTimer = setTimeout(() => {
         reconectTimer = null;
         if (reproduciendo) conectarStreamFresco();
-      }, 3000);
+      }, 2500);
     }
 
     audioEl.addEventListener("playing", () => {
+      audioSonandoReal = true;
+      ultimoAvanceTs = Date.now();
       nowLblEl.textContent = "Ahora sonando";
       if (reconectTimer) { clearTimeout(reconectTimer); reconectTimer = null; }
       actualizarMediaSession();
+    });
+    audioEl.addEventListener("timeupdate", () => {
+      if (audioEl.currentTime > ultimoCurrentTime) {
+        ultimoCurrentTime = audioEl.currentTime;
+        ultimoAvanceTs = Date.now();
+        if (!audioSonandoReal && reproduciendo) {
+          audioSonandoReal = true;
+          nowLblEl.textContent = "Ahora sonando";
+        }
+      }
+    });
+    audioEl.addEventListener("waiting", () => {
+      if (reproduciendo) nowLblEl.textContent = "Cargando buffer…";
+    });
+    audioEl.addEventListener("stalled", () => {
+      if (reproduciendo && Date.now() - ultimoAvanceTs > 6000) programarReconexion();
     });
     audioEl.addEventListener("error", () => { if (reproduciendo) programarReconexion(); });
     audioEl.addEventListener("ended", () => { if (reproduciendo) programarReconexion(); });
@@ -692,14 +740,30 @@
           timeEl.textContent = formatearTiempo(segundosAlAire());
         }, 1000);
       }
+      if (!timerWatchdogAudio) {
+        // Watchdog de audio móvil: si pasan >8s sin que avance currentTime (ej. cambio WiFi/4G o stream congelado), reconecta solo
+        timerWatchdogAudio = setInterval(() => {
+          if (!reproduciendo || reconectTimer) return;
+          if (audioEl.currentTime > ultimoCurrentTime) {
+            ultimoCurrentTime = audioEl.currentTime;
+            ultimoAvanceTs = Date.now();
+            return;
+          }
+          if (Date.now() - ultimoAvanceTs > 8500) {
+            programarReconexion();
+          }
+        }, 2500);
+      }
       timeEl.textContent = formatearTiempo(segundosAlAire());
       actualizarPlayUI();
     }
 
     function pausarAudio() {
       reproduciendo = false;
+      audioSonandoReal = false;
       if (reconectTimer) { clearTimeout(reconectTimer); reconectTimer = null; }
       if (timerReloj) { clearInterval(timerReloj); timerReloj = null; }
+      if (timerWatchdogAudio) { clearInterval(timerWatchdogAudio); timerWatchdogAudio = null; }
       try {
         audioEl.pause();
         audioEl.removeAttribute("src");
