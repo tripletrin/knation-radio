@@ -258,16 +258,20 @@
       .kn-rr-dj { left: 8px; right: 8px; bottom: 8px; width: auto; }
     }
 
-    /* ── 4. Panel interactivo inferior: Chat en vivo + Pedí tu tema ── */
+    /* ── 4. Panel interactivo inferior: Chat en vivo + Pedí tu tema (única barra sin botones duplicados) ── */
     .kn-rr-panel {
       grid-column: 1 / -1; margin-top: 2px; background: #ffffff;
-      border: 1.5px solid #f4c6d9; border-radius: 15px; overflow: hidden; display: none;
+      border: 1.5px solid #f4c6d9; border-radius: 15px; overflow: hidden; display: block;
     }
-    .kn-rr-panel.open { display: block; }
     .kn-rr-panel-hdr {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 8px 12px; background: #fff5f9; border-bottom: 1px solid #f4c6d9; flex-wrap: wrap;
+      padding: 8px 12px; background: #fff5f9; border-bottom: 1px solid transparent; flex-wrap: wrap;
     }
+    .kn-rr-panel.open .kn-rr-panel-hdr { border-bottom-color: #f4c6d9; }
+    .kn-rr-panel:not(.open) .kn-rr-panel-body { display: none; }
+    .kn-rr-panel:not(.open) #kn-rr-panel-close { display: none; }
+    .kn-rr-sched-item { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .kn-rr-sched-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .kn-rr-ptabs { display: inline-flex; gap: 6px; }
     .kn-rr-ptab {
       border: 1px solid #e6a3c0; background: #ffffff; color: #a61e5c;
@@ -366,9 +370,13 @@
       font-size: 12px; color: #374151; background: #fff8fb; border: 1px solid #f7d6e5;
       border-radius: 8px; padding: 4px 8px;
     }
-    .kn-rr-dj-cola-it span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .kn-rr-dj-cola-it button { border: 0; background: none; color: #9ca3af; font-weight: 800; cursor: pointer; padding: 0 3px; flex: none; }
-    .kn-rr-dj-cola-it button:hover { color: #dc2626; }
+    .kn-rr-dj-cola-it.buf { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+    .kn-rr-dj-cola-it span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+    .kn-rr-dj-cola-acts { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+    .kn-rr-dj-cola-it button { border: 0; background: none; color: #6b7280; font-weight: 800; cursor: pointer; padding: 1px 4px; border-radius: 4px; flex: none; font-size: 12px; line-height: 1; }
+    .kn-rr-dj-cola-it button:hover:not(:disabled) { color: #d63384; background: #fce7f3; }
+    .kn-rr-dj-cola-it button[data-quitar-cola]:hover { color: #dc2626; background: #fee2e2; }
+    .kn-rr-dj-cola-it button:disabled { opacity: 0.28; cursor: default; }
   `;
 
   function formatearTiempo(seg) {
@@ -470,33 +478,31 @@
               <div class="kn-rr-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
             </div>
             <div class="kn-rr-ctrl">
-              <div class="kn-rr-vol">
+              <div class="kn-rr-vol" style="flex:1">
                 <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
                 <input type="range" id="kn-rr-vol" min="0" max="100" value="${volInicial}" aria-label="Volumen">
-              </div>
-              <div class="kn-rr-actions">
-                <button type="button" class="kn-rr-btn" id="kn-rr-pedir">Pedí tu tema</button>
-                <button type="button" class="kn-rr-btn" id="kn-rr-chat">Chat en vivo</button>
               </div>
             </div>
           </div>
 
           <div class="kn-rr-sched">
-            <div class="kn-rr-sched-t">Próximo en vivo</div>
-            <div class="kn-rr-sched-item"><b>17:00</b> <span>Special BTS Hour</span></div>
-            <div class="kn-rr-sched-item"><b>18:30</b> <span>Top 20 K-Nation</span></div>
+            <div class="kn-rr-sched-t">A continuación</div>
+            <div id="kn-rr-next-list">
+              <div class="kn-rr-sched-item"><b>♪</b> <span>K-Pop 24/7 en vivo</span></div>
+            </div>
           </div>
 
           <div class="kn-rr-panel" id="kn-rr-panel">
             <div class="kn-rr-panel-hdr">
               <div class="kn-rr-ptabs">
-                <button type="button" class="kn-rr-ptab act" data-rr-tab="chat">💬 Chat en vivo</button>
+                <button type="button" class="kn-rr-ptab" data-rr-tab="chat">💬 Chat en vivo</button>
                 <button type="button" class="kn-rr-ptab" data-rr-tab="pedidos">🎵 Pedí tu tema</button>
               </div>
               <div class="kn-rr-nick-bar" id="kn-rr-nick-bar"></div>
-              <button type="button" class="kn-rr-nick-edit" id="kn-rr-panel-close" title="Cerrar panel" aria-label="Cerrar panel">✕</button>
+              <button type="button" class="kn-rr-nick-edit" id="kn-rr-panel-close" title="Minimizar panel" aria-label="Minimizar panel">✕</button>
             </div>
 
+            <div class="kn-rr-panel-body">
             <div class="kn-rr-chat-body" id="kn-rr-tab-chat">
               <div class="kn-rr-chat-msgs" id="kn-rr-chat-msgs"></div>
               <form class="kn-rr-chat-form" id="kn-rr-chat-form">
@@ -521,6 +527,7 @@
                 <div class="kn-rr-req-list-t">Últimos pedidos</div>
                 <div id="kn-rr-req-items"></div>
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -615,7 +622,7 @@
     function actualizarMediaSession() {
       if (!("mediaSession" in navigator)) return;
       try {
-        const art = aireActual.portada || logoRadioUrl;
+        const art = logoRadioUrl;
         navigator.mediaSession.metadata = new window.MediaMetadata({
           title: aireActual.cancion || aireActual.titulo || "K-Nation Radio",
           artist: aireActual.artista || "K-Nation Radio",
@@ -716,8 +723,22 @@
       progFullEl.textContent = aireActual.programa || "K-Nation Radio 24/7";
       songEl.textContent = aireActual.titulo || "K-Nation Radio · En vivo";
       originTagEl.textContent = etiquetasOrigen[aireActual.origen] || "24/7";
-      coverImgEl.src = aireActual.portada || logoRadioUrl;
-      coverImgEl.onerror = () => { coverImgEl.src = logoRadioUrl; };
+      coverImgEl.src = logoRadioUrl;
+      const nextListEl = document.getElementById("kn-rr-next-list");
+      if (nextListEl) {
+        const proximas = [];
+        const pre = aireActual.motor && aireActual.motor.proximaPrecargada;
+        if (pre && pre.titulo) proximas.push(pre.titulo);
+        if (Array.isArray(aireActual.cola)) {
+          for (const c of aireActual.cola) {
+            if (proximas.length >= 3) break;
+            if (c && c.titulo && !proximas.includes(c.titulo)) proximas.push(c.titulo);
+          }
+        }
+        nextListEl.innerHTML = proximas.length
+          ? proximas.map((t, i) => `<div class="kn-rr-sched-item" title="${esc(t)}"><b>${i + 1}.</b> <span>${esc(t)}</span></div>`).join("")
+          : '<div class="kn-rr-sched-item"><b>♪</b> <span>K-Pop 24/7 en vivo</span></div>';
+      }
 
       const djProg = document.getElementById("kn-rr-dj-prog");
       if (djProg && document.activeElement !== djProg) djProg.value = aireActual.programa || "";
@@ -797,7 +818,10 @@
 
     function abrirPanel(tab, permitirToggle = false) {
       if (permitirToggle && panelEl.classList.contains("open") && tabActual === tab) {
-        panelEl.classList.remove("open"); tabActual = ""; return;
+        panelEl.classList.remove("open");
+        tabActual = "";
+        panelEl.querySelectorAll("[data-rr-tab]").forEach((b) => b.classList.remove("act"));
+        return;
       }
       tabActual = tab;
       panelEl.classList.add("open");
@@ -856,11 +880,14 @@
       }
       if (ev.target.closest("#kn-rr-expand")) { setAbierto(!drawer.classList.contains("open")); return; }
       if (ev.target.closest("#kn-rr-close")) { setAbierto(false); return; }
-      if (ev.target.closest("#kn-rr-chat")) { abrirPanel("chat", true); return; }
-      if (ev.target.closest("#kn-rr-pedir")) { abrirPanel("pedidos", true); return; }
-      if (ev.target.closest("#kn-rr-panel-close")) { panelEl.classList.remove("open"); tabActual = ""; return; }
+      if (ev.target.closest("#kn-rr-panel-close")) {
+        panelEl.classList.remove("open");
+        tabActual = "";
+        panelEl.querySelectorAll("[data-rr-tab]").forEach((b) => b.classList.remove("act"));
+        return;
+      }
       const tabBtn = ev.target.closest("[data-rr-tab]");
-      if (tabBtn) { abrirPanel(tabBtn.dataset.rrTab, false); return; }
+      if (tabBtn) { abrirPanel(tabBtn.dataset.rrTab, true); return; }
 
       // Prototipo PJAX exclusivo de /replicaradio: intercepta links de categorías/productos sin recargar el <audio>
       const link = ev.target.closest("a[href]");
@@ -1012,14 +1039,41 @@
       };
       pintarColaDj = function () {
         const lista = Array.isArray(aireActual.cola) ? aireActual.cola : [];
-        colaTitEl.textContent = `Cola (${lista.length})`;
-        colaListEl.innerHTML = lista.length
-          ? lista.map((c, idx) => `<div class="kn-rr-dj-cola-it"><span><b>${idx + 1}.</b> ${esc(c.titulo)}</span><button type="button" data-quitar-cola="${c.id}" title="Quitar">✕</button></div>`).join("")
+        const pre = aireActual.motor && aireActual.motor.proximaPrecargada;
+        const total = lista.length + (pre ? 1 : 0);
+        colaTitEl.textContent = `Cola (${total})`;
+        const filas = [];
+        if (pre && pre.titulo) {
+          filas.push(`<div class="kn-rr-dj-cola-it buf" title="Precargado en buffer para sonar sin cortes al terminar el tema actual"><span><b>⚡</b> ${esc(pre.titulo)}</span></div>`);
+        }
+        lista.forEach((c, idx) => {
+          const num = idx + (pre ? 2 : 1);
+          filas.push(
+            `<div class="kn-rr-dj-cola-it">` +
+              `<span title="${esc(c.titulo)}"><b>${num}.</b> ${esc(c.titulo)}</span>` +
+              `<div class="kn-rr-dj-cola-acts">` +
+                `<button type="button" data-mover-cola="${c.id}" data-dir="arriba" title="Subir" ${idx === 0 ? "disabled" : ""}>↑</button>` +
+                `<button type="button" data-mover-cola="${c.id}" data-dir="abajo" title="Bajar" ${idx === lista.length - 1 ? "disabled" : ""}>↓</button>` +
+                `<button type="button" data-quitar-cola="${c.id}" title="Quitar">✕</button>` +
+              `</div>` +
+            `</div>`
+          );
+        });
+        colaListEl.innerHTML = filas.length
+          ? filas.join("")
           : '<div style="font-size:11.5px;color:#9ca3af">Cola vacía → suena respaldo MP3 local 24/7.</div>';
       };
       pintarStatsDj(); pintarColaDj();
 
       colaListEl.addEventListener("click", async (ev) => {
+        const btnMov = ev.target.closest("[data-mover-cola]");
+        if (btnMov && !btnMov.disabled) {
+          await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ accion: "mover_cola", colaId: Number(btnMov.dataset.moverCola), direccion: btnMov.dataset.dir })
+          }).catch(() => {});
+          return;
+        }
         const b = ev.target.closest("[data-quitar-cola]");
         if (!b) return;
         await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
