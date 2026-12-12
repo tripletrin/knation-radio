@@ -1,0 +1,15 @@
+{
+  "name": "knation-radio",
+  "version": "1.0.0",
+  "description": "K-Nation Radio 24/7: motor de audio continuo yt-dlp + ffmpeg (128 kbps), fallback SoundCloud/MP3, Watchdog Discord/Telegram, chat SSE y entorno de pruebas /replicaradio",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2"
+  },
+  "engines": { "node": ">=18" }
+}
