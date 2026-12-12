@@ -12,7 +12,9 @@
  *  - GET  /health                         -> Healthcheck para Railway
  */
 require("dotenv").config();
+const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const express = require("express");
 const cfg = require("./lib/config");
 const radioDemo = require("./lib/radio-demo");
@@ -59,6 +61,36 @@ app.use((req, res, next) => {
 app.get("/health", (_req, res) => {
   res.json({ ok: true, servicio: "knation-radio", ...radioDemo.estado().alAire.motor });
 });
+
+// ── Carga protegida de MP3 de respaldo hacia el Volume /data/radio-fallback/ ──
+app.post(
+  "/api/admin/upload-mp3",
+  express.raw({ type: "*/*", limit: "25mb" }),
+  (req, res) => {
+    const tokenEsperado = String(process.env.RADIO_UPLOAD_TOKEN || "").trim();
+    if (!tokenEsperado) return res.status(503).json({ error: "Carga de MP3 deshabilitada." });
+    const authHdr = String(req.headers.authorization || "");
+    const tokenRecibido = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : "";
+    const a = Buffer.from(tokenEsperado);
+    const b = Buffer.from(tokenRecibido);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ error: "No autorizado." });
+    }
+    const nombreRaw = decodeURIComponent(String(req.headers["x-filename"] || "").trim());
+    const nombreLimpio = path.basename(nombreRaw).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim();
+    if (!nombreLimpio || !nombreLimpio.toLowerCase().endsWith(".mp3")) {
+      return res.status(400).json({ error: "Nombre de archivo .mp3 inválido." });
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length < 4096) {
+      return res.status(400).json({ error: "Archivo MP3 vacío o demasiado chico." });
+    }
+    const dirDestino = path.join(cfg.DATA_DIR, "radio-fallback");
+    fs.mkdirSync(dirDestino, { recursive: true });
+    const destino = path.join(dirDestino, nombreLimpio);
+    fs.writeFileSync(destino, req.body);
+    res.json({ ok: true, archivo: nombreLimpio, bytes: req.body.length });
+  }
+);
 
 app.options("/api/public/replicaradio/*", (req, res) => {
   aplicarCors(req, res);
