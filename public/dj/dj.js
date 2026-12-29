@@ -354,12 +354,40 @@
     });
   }
 
+  function poblarSelects24h() {
+    const llenar = (sel, max) => {
+      if (!sel || sel.options.length) return;
+      for (let i = 0; i <= max; i++) {
+        const v = String(i).padStart(2, "0");
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = v;
+        sel.appendChild(opt);
+      }
+    };
+    llenar($("bloqueInicioH"), 23);
+    llenar($("bloqueInicioM"), 59);
+    llenar($("bloqueFinH"), 23);
+    llenar($("bloqueFinM"), 59);
+  }
+
+  function setHora24h(prefijo, hhmm) {
+    const [h = "18", m = "00"] = String(hhmm || "18:00").split(":");
+    $(`${prefijo}H`).value = String(h).padStart(2, "0");
+    $(`${prefijo}M`).value = String(m).padStart(2, "0");
+  }
+
+  function getHora24h(prefijo) {
+    return `${$(`${prefijo}H`).value}:${$(`${prefijo}M`).value}`;
+  }
+
   function abrirFormBloque(b = null) {
+    poblarSelects24h();
     $("tituloFormBloque").textContent = b ? "Editar bloque" : "Nuevo bloque";
     $("bloqueId").value = b ? b.id : "";
     $("bloqueTitulo").value = b ? b.titulo : "";
-    $("bloqueInicio").value = b ? b.horaInicio : "18:00";
-    $("bloqueFin").value = b ? b.horaFin : "20:00";
+    setHora24h("bloqueInicio", b ? b.horaInicio : "18:00");
+    setHora24h("bloqueFin", b ? b.horaFin : "20:00");
     $("bloqueUrl").value = b ? b.youtubeUrl : "";
     $("bloqueOrden").value = b ? (b.orden || "aleatorio") : "aleatorio";
     $("bloqueLocucion").value = b ? (b.locucionInicioId || "") : "";
@@ -726,8 +754,8 @@
         const body = {
           titulo: $("bloqueTitulo").value.trim(),
           dias,
-          horaInicio: $("bloqueInicio").value,
-          horaFin: $("bloqueFin").value,
+          horaInicio: getHora24h("bloqueInicio"),
+          horaFin: getHora24h("bloqueFin"),
           youtubeUrl: $("bloqueUrl").value.trim(),
           orden: $("bloqueOrden").value,
           locucionInicioId: $("bloqueLocucion").value,

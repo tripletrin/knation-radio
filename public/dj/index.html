@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/dj/dj.css?v=2">
+  <link rel="stylesheet" href="/dj/dj.css?v=3">
 </head>
 <body>
   <!-- Acceso DJ (solo si RADIO_DJ_PASSWORD está activa) -->
@@ -388,12 +388,20 @@
         </div>
         <div class="form-row-2">
           <div class="field">
-            <label for="bloqueInicio">Inicio (AR)</label>
-            <input id="bloqueInicio" type="time" value="18:00" required>
+            <label for="bloqueInicioH">Inicio (AR · 24h)</label>
+            <div class="time-24h">
+              <select id="bloqueInicioH" class="mono" aria-label="Hora inicio"></select>
+              <span class="time-sep">:</span>
+              <select id="bloqueInicioM" class="mono" aria-label="Minuto inicio"></select>
+            </div>
           </div>
           <div class="field">
-            <label for="bloqueFin">Fin (AR)</label>
-            <input id="bloqueFin" type="time" value="20:00" required>
+            <label for="bloqueFinH">Fin (AR · 24h)</label>
+            <div class="time-24h">
+              <select id="bloqueFinH" class="mono" aria-label="Hora fin"></select>
+              <span class="time-sep">:</span>
+              <select id="bloqueFinM" class="mono" aria-label="Minuto fin"></select>
+            </div>
           </div>
         </div>
         <div class="field">
@@ -505,6 +513,6 @@
   <audio id="audioMonitor" preload="none"></audio>
   <audio id="audioPreview" preload="none"></audio>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/dj/dj.js?v=2" defer></script>
+  <script src="/dj/dj.js?v=3" defer></script>
 </body>
 </html>

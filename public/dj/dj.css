@@ -565,7 +565,6 @@ code {
 input[type="text"],
 input[type="url"],
 input[type="password"],
-input[type="time"],
 input[type="number"],
 input[type="search"],
 select {
@@ -581,6 +580,22 @@ select {
   transition: border-color 0.15s;
 }
 input:focus, select:focus { border-color: var(--accent); }
+
+.time-24h {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.time-24h select {
+  text-align: center;
+  padding: 10px 6px;
+}
+.time-sep {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--muted);
+}
 
 .search-wrap {
   position: relative;
