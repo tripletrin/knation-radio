@@ -110,7 +110,6 @@
       try {
         state.estado = JSON.parse(ev.data);
         renderAire();
-        renderPedidos();
       } catch {}
     });
     es.addEventListener("aire", (ev) => {
@@ -121,20 +120,10 @@
         renderAire();
       } catch {}
     });
-    es.addEventListener("pedido", (ev) => {
-      try {
-        const ped = JSON.parse(ev.data);
-        if (state.estado) {
-          state.estado.pedidos = [ped, ...(state.estado.pedidos || [])].slice(0, 30);
-          renderPedidos();
-        }
-      } catch {}
-    });
   }
 
   function renderTodo() {
     renderAire();
-    renderPedidos();
     renderCalendario();
     renderLocuciones();
     renderCreadores();
@@ -145,12 +134,32 @@
     const map = {
       live: ["EN VIVO", "tag-live"],
       dj: ["DJ", "tag-accent"],
-      pedido: ["Pedido", "tag-accent"],
       programado: ["Calendario", "tag-ok"],
       locucion: ["Locución", "tag-warn"],
       respaldo: ["Aleatorio MP3", ""]
     };
     return map[origen] || ["Radio", ""];
+  }
+
+  function actualizarRelojLive() {
+    try {
+      const ahora = new Date();
+      const fmt = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/Argentina/Buenos_Aires",
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23"
+      });
+      const p = Object.fromEntries(fmt.formatToParts(ahora).map((x) => [x.type, x.value]));
+      const mapa = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      const dia = mapa[p.weekday] ?? 0;
+      const hh = String(Number(p.hour) % 24).padStart(2, "0");
+      const mm = String(Number(p.minute) % 60).padStart(2, "0");
+      const txt = `${DIAS_CORTO[dia]} ${hh}:${mm}`;
+      $("relojAr").textContent = txt;
+      $("relojArMob").textContent = txt;
+    } catch {}
   }
 
   function renderAire() {
@@ -159,10 +168,13 @@
     const aire = est.alAire;
     const motor = aire.motor || {};
 
-    if (aire.relojArgentina && aire.relojArgentina.horaTexto) {
-      const txt = `${DIAS_CORTO[aire.relojArgentina.dia]} ${aire.relojArgentina.horaTexto}`;
+    if (aire.relojArgentina && (aire.relojArgentina.textoHora || aire.relojArgentina.horaTexto)) {
+      const horaTxt = aire.relojArgentina.textoHora || aire.relojArgentina.horaTexto;
+      const txt = `${DIAS_CORTO[aire.relojArgentina.dia]} ${horaTxt}`;
       $("relojAr").textContent = txt;
       $("relojArMob").textContent = txt;
+    } else {
+      actualizarRelojLive();
     }
     const oy = String(motor.oyentesAudio || 0);
     $("oyentesBadge").textContent = oy;
@@ -189,8 +201,9 @@
 
     const sub = [];
     sub.push(aire.estado === "buffering" ? "Conectando audio..." : (aire.artista || "En vivo 24/7"));
-    if (motor.proximaPrecargada && motor.proximaPrecargada.titulo) {
-      sub.push(`Sigue: ${motor.proximaPrecargada.titulo}`);
+    const pre = motor.proximaPrecargada;
+    if (pre && pre.titulo && pre.origen !== "locucion") {
+      sub.push(`Sigue: ${pre.titulo}`);
     }
     $("nowSub").textContent = sub.join(" · ");
 
@@ -205,31 +218,52 @@
       fb.classList.remove("hidden");
     }
 
-    $("btnToggleBot").textContent = `Auto-Bot: ${aire.botActivo ? "ON" : "OFF"}`;
-
     const bloqueInfo = $("nowBloqueInfo");
     if (aire.bloqueActivo) {
       bloqueInfo.classList.remove("hidden");
-      bloqueInfo.innerHTML = `Bloque activo: <strong>${esc(aire.bloqueActivo.titulo)}</strong> · <span class="mono">${esc(aire.bloqueActivo.horaInicio)}–${esc(aire.bloqueActivo.horaFin)}</span> AR (${aire.bloqueActivo.cantidadTemas} temas)`;
+      bloqueInfo.innerHTML = `Bloque activo: <strong>${esc(aire.bloqueActivo.titulo)}</strong> · <span class="mono">${esc(aire.bloqueActivo.horaInicio)}–${esc(aire.bloqueActivo.horaFin)}</span> (${aire.bloqueActivo.cantidadTemas} temas)`;
     } else {
       bloqueInfo.classList.add("hidden");
     }
 
-    // Cola
+    // A continuación: Cola manual + Próximas de la playlist programada
     const cola = aire.cola || [];
-    $("colaCount").textContent = String(cola.length);
+    const prog = Array.isArray(aire.proximasProgramadas) ? aire.proximasProgramadas : [];
+    const preVisible = pre && pre.titulo && pre.origen !== "locucion" ? pre : null;
+
+    // Armar lista de playlist sin duplicar la que ya está precargada
+    const listaProg = [];
+    if (preVisible && preVisible.origen === "programado") listaProg.push(preVisible);
+    for (const p of prog) {
+      if (!p || !p.titulo) continue;
+      if (listaProg.some((x) => x.titulo === p.titulo)) continue;
+      listaProg.push(p);
+    }
+
+    const totalVisibles = cola.length + listaProg.length;
+    $("colaCount").textContent = String(totalVisibles);
+    $("btnVaciarCola").classList.toggle("hidden", cola.length === 0);
+
     const cont = $("colaLista");
     cont.innerHTML = "";
-    if (!cola.length) {
-      cont.innerHTML = '<div class="empty-state">La cola manual está vacía. Seguirá el calendario programado o el aleatorio local.</div>';
-    } else {
+
+    if (!cola.length && !listaProg.length) {
+      cont.innerHTML = '<div class="empty-state">Sin temas en cola ni bloque programado. Sonará la biblioteca local en aleatorio.</div>';
+      return;
+    }
+
+    if (cola.length) {
+      const lbl = document.createElement("div");
+      lbl.className = "queue-divider";
+      lbl.textContent = "Cola manual DJ";
+      cont.appendChild(lbl);
       cola.forEach((item, idx) => {
         const row = document.createElement("div");
         row.className = "list-row";
         row.innerHTML = `
           <div class="list-main">
             <div class="list-title"><span class="mono muted">${idx + 1}.</span> ${esc(item.titulo)}</div>
-            <div class="list-sub">${item.origen === "pedido" ? `Pedido por ${esc(item.pedidoPor || "Oyente")}` : esc(item.origen || "DJ")}</div>
+            <div class="list-sub">${esc(item.origen || "DJ")}</div>
           </div>
           <div class="list-actions">
             <button class="btn btn-xs btn-ghost" data-act="up" type="button" title="Subir">↑</button>
@@ -243,32 +277,23 @@
         cont.appendChild(row);
       });
     }
-  }
 
-  function renderPedidos() {
-    const pedidos = (state.estado && state.estado.pedidos) || [];
-    $("pedidosCount").textContent = String(pedidos.length);
-    const cont = $("pedidosLista");
-    cont.innerHTML = "";
-    if (!pedidos.length) {
-      cont.innerHTML = '<div class="empty-state">Todavía no llegaron pedidos desde el chat.</div>';
-      return;
+    if (listaProg.length) {
+      const lbl = document.createElement("div");
+      lbl.className = "queue-divider";
+      lbl.textContent = aire.bloqueActivo ? `Playlist · ${aire.bloqueActivo.titulo}` : "Programación";
+      cont.appendChild(lbl);
+      listaProg.slice(0, 10).forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = "list-row";
+        row.innerHTML = `
+          <div class="list-main">
+            <div class="list-title"><span class="mono muted">${idx + 1}.</span> ${esc(item.titulo)}</div>
+          </div>
+        `;
+        cont.appendChild(row);
+      });
     }
-    pedidos.slice(0, 15).forEach((p) => {
-      const row = document.createElement("div");
-      row.className = "list-row";
-      row.innerHTML = `
-        <div class="list-main">
-          <div class="list-title">${esc(p.banda)} — ${esc(p.cancion)}</div>
-          <div class="list-sub">${esc(p.apodo)} · ${esc(p.hora || "")}${p.mensaje ? ` · "${esc(p.mensaje)}"` : ""}</div>
-        </div>
-        <div class="list-actions">
-          <button class="btn btn-xs btn-secondary" type="button">+ Cola</button>
-        </div>
-      `;
-      row.querySelector("button").onclick = () => accionDj({ accion: "encolar", titulo: `${p.banda} - ${p.cancion}` }, "Pedido sumado a la cola");
-      cont.appendChild(row);
-    });
   }
 
   function renderCalendario() {
@@ -354,40 +379,35 @@
     });
   }
 
-  function poblarSelects24h() {
-    const llenar = (sel, max) => {
-      if (!sel || sel.options.length) return;
-      for (let i = 0; i <= max; i++) {
-        const v = String(i).padStart(2, "0");
-        const opt = document.createElement("option");
-        opt.value = v;
-        opt.textContent = v;
-        sel.appendChild(opt);
-      }
-    };
-    llenar($("bloqueInicioH"), 23);
-    llenar($("bloqueInicioM"), 59);
-    llenar($("bloqueFinH"), 23);
-    llenar($("bloqueFinM"), 59);
-  }
-
-  function setHora24h(prefijo, hhmm) {
-    const [h = "18", m = "00"] = String(hhmm || "18:00").split(":");
-    $(`${prefijo}H`).value = String(h).padStart(2, "0");
-    $(`${prefijo}M`).value = String(m).padStart(2, "0");
-  }
-
-  function getHora24h(prefijo) {
-    return `${$(`${prefijo}H`).value}:${$(`${prefijo}M`).value}`;
+  function formatearHoraTeclado(raw, completar = false) {
+    const digits = String(raw || "").replace(/\D/g, "").slice(0, 4);
+    if (!completar) {
+      if (digits.length <= 2) return digits;
+      return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+    }
+    if (!digits) return "";
+    let h = 0;
+    let m = 0;
+    if (digits.length <= 2) {
+      h = Number(digits);
+    } else if (digits.length === 3) {
+      h = Number(digits.slice(0, 1));
+      m = Number(digits.slice(1));
+    } else {
+      h = Number(digits.slice(0, 2));
+      m = Number(digits.slice(2));
+    }
+    if (h > 23) h = 23;
+    if (m > 59) m = 59;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
   }
 
   function abrirFormBloque(b = null) {
-    poblarSelects24h();
     $("tituloFormBloque").textContent = b ? "Editar bloque" : "Nuevo bloque";
     $("bloqueId").value = b ? b.id : "";
     $("bloqueTitulo").value = b ? b.titulo : "";
-    setHora24h("bloqueInicio", b ? b.horaInicio : "18:00");
-    setHora24h("bloqueFin", b ? b.horaFin : "20:00");
+    $("bloqueInicio").value = b ? b.horaInicio : "18:00";
+    $("bloqueFin").value = b ? b.horaFin : "20:00";
     $("bloqueUrl").value = b ? b.youtubeUrl : "";
     $("bloqueOrden").value = b ? (b.orden || "aleatorio") : "aleatorio";
     $("bloqueLocucion").value = b ? (b.locucionInicioId || "") : "";
@@ -577,7 +597,9 @@
     const q = ($("bibFiltro").value || "").trim().toLowerCase();
     const lista = state.biblioteca || [];
     $("bibCount").textContent = String(lista.length);
-    const filtrados = q ? lista.filter((x) => x.nombre.toLowerCase().includes(q)) : lista;
+    const filtrados = q
+      ? lista.filter((x) => (x.titulo || x.nombre || "").toLowerCase().includes(q) || (x.nombre || "").toLowerCase().includes(q))
+      : lista;
     const cont = $("bibliotecaLista");
     cont.innerHTML = "";
     if (!filtrados.length) {
@@ -587,7 +609,7 @@
     filtrados.slice(0, 150).forEach((x) => {
       const row = document.createElement("div");
       row.className = "list-row";
-      row.innerHTML = `<div class="list-main"><div class="list-title">${esc(x.nombre.replace(/\.mp3$/i, ""))}</div></div>`;
+      row.innerHTML = `<div class="list-main"><div class="list-title">${esc(x.titulo || x.nombre.replace(/\.mp3$/i, ""))}</div></div>`;
       cont.appendChild(row);
     });
   }
@@ -634,17 +656,6 @@
     // Navegación principal (desktop + mobile)
     document.querySelectorAll(".nav-item, .mnav-item").forEach((btn) => {
       btn.addEventListener("click", () => cambiarTab(btn.dataset.tab));
-    });
-
-    // Subtabs Cola / Pedidos
-    document.querySelectorAll(".seg-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
-        document.querySelectorAll(".subtab-panel").forEach((p) => p.classList.remove("active"));
-        btn.classList.add("active");
-        $(`subtab-${btn.dataset.subtab}`).classList.add("active");
-        $("btnVaciarCola").classList.toggle("hidden", btn.dataset.subtab !== "cola");
-      });
     });
 
     // Cerrar modales (botón X, Cancelar o click en fondo)
@@ -701,7 +712,6 @@
     // Al Aire
     $("btnSiguiente").addEventListener("click", () => accionDj({ accion: "siguiente" }, "Pasando al siguiente tema"));
     $("btnMiniSkip").addEventListener("click", () => accionDj({ accion: "siguiente" }, "Pasando al siguiente tema"));
-    $("btnToggleBot").addEventListener("click", () => accionDj({ accion: "toggle_bot" }));
     $("btnVaciarCola").addEventListener("click", () => {
       if (confirm("¿Vaciar toda la cola manual?")) accionDj({ accion: "limpiar_cola" }, "Cola vaciada");
     });
@@ -724,6 +734,17 @@
       }, "Sumado a la cola");
       $("djYoutubeUrl").value = "";
       $("djTitulo").value = "";
+    });
+
+    // Inputs de hora por teclado (auto-formatea HH:MM)
+    ["bloqueInicio", "bloqueFin"].forEach((id) => {
+      const inp = $(id);
+      inp.addEventListener("input", () => {
+        inp.value = formatearHoraTeclado(inp.value, false);
+      });
+      inp.addEventListener("blur", () => {
+        inp.value = formatearHoraTeclado(inp.value, true);
+      });
     });
 
     // Calendario
@@ -751,11 +772,15 @@
       try {
         const id = $("bloqueId").value;
         const dias = [...$("bloqueDiasPicker").querySelectorAll(".day-toggle.active")].map((b) => Number(b.dataset.dia));
+        const horaInicio = formatearHoraTeclado($("bloqueInicio").value, true);
+        const horaFin = formatearHoraTeclado($("bloqueFin").value, true);
+        $("bloqueInicio").value = horaInicio;
+        $("bloqueFin").value = horaFin;
         const body = {
           titulo: $("bloqueTitulo").value.trim(),
           dias,
-          horaInicio: getHora24h("bloqueInicio"),
-          horaFin: getHora24h("bloqueFin"),
+          horaInicio,
+          horaFin,
           youtubeUrl: $("bloqueUrl").value.trim(),
           orden: $("bloqueOrden").value,
           locucionInicioId: $("bloqueLocucion").value,
@@ -908,6 +933,8 @@
 
   async function init() {
     bindEventos();
+    actualizarRelojLive();
+    setInterval(actualizarRelojLive, 15_000);
     try {
       const ses = await api("/api/dj/sesion");
       state.requiereClave = Boolean(ses.requiereClave);

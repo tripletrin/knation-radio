@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/dj/dj.css?v=3">
+  <link rel="stylesheet" href="/dj/dj.css?v=4">
 </head>
 <body>
   <!-- Acceso DJ (solo si RADIO_DJ_PASSWORD está activa) -->
@@ -40,7 +40,7 @@
 
       <div class="status-meta">
         <div class="status-row">
-          <span class="status-label">Hora AR</span>
+          <span class="status-label">Hora</span>
           <span id="relojAr" class="mono">--:--</span>
         </div>
         <div class="status-row">
@@ -132,10 +132,9 @@
           <div class="view-head">
             <div>
               <h1>Cabina al aire</h1>
-              <p class="muted">Control en tiempo real de la transmisión, cola y pedidos.</p>
+              <p class="muted">Control en tiempo real de la transmisión y próximas canciones.</p>
             </div>
             <div class="head-actions">
-              <button id="btnToggleBot" class="btn btn-secondary btn-sm" type="button">Auto-Bot: ON</button>
               <button id="btnSiguiente" class="btn btn-primary btn-sm" type="button">Siguiente tema</button>
             </div>
           </div>
@@ -169,12 +168,12 @@
                 </div>
                 <form id="formControlDj" class="stack">
                   <div class="field">
-                    <label for="djYoutubeUrl">Link de YouTube (video o playlist pública)</label>
+                    <label for="djYoutubeUrl">Link de YouTube</label>
                     <input id="djYoutubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=... o ?list=...">
                   </div>
                   <div class="field">
-                    <label for="djTitulo">Título o búsqueda manual <span class="opt">(opcional)</span></label>
-                    <input id="djTitulo" type="text" maxlength="90" placeholder="Ej. Stray Kids -Chk Chk Boom">
+                    <label for="djTitulo">Título o búsqueda</label>
+                    <input id="djTitulo" type="text" maxlength="90" placeholder="Ej. Stray Kids - Chk Chk Boom">
                   </div>
                   <div class="btn-group">
                     <button id="btnPonerYa" type="submit" class="btn btn-primary">Poner ahora</button>
@@ -184,21 +183,13 @@
               </article>
             </div>
 
-            <!-- Columna derecha: Cola / Pedidos con sub-tabs -->
+            <!-- Columna derecha: A continuación (Cola manual + Playlist programada) -->
             <article class="panel panel-queue">
-              <div class="seg-head">
-                <div class="seg-tabs">
-                  <button class="seg-btn active" data-subtab="cola" type="button">Cola <span id="colaCount" class="count-badge">0</span></button>
-                  <button class="seg-btn" data-subtab="pedidos" type="button">Pedidos <span id="pedidosCount" class="count-badge">0</span></button>
-                </div>
-                <button id="btnVaciarCola" class="btn btn-xs btn-ghost" type="button">Vaciar cola</button>
+              <div class="panel-head">
+                <h2>A continuación <span id="colaCount" class="count-badge">0</span></h2>
+                <button id="btnVaciarCola" class="btn btn-xs btn-ghost hidden" type="button">Vaciar cola</button>
               </div>
-              <div id="subtab-cola" class="subtab-panel active">
-                <div id="colaLista" class="clean-list"></div>
-              </div>
-              <div id="subtab-pedidos" class="subtab-panel">
-                <div id="pedidosLista" class="clean-list"></div>
-              </div>
+              <div id="colaLista" class="clean-list"></div>
             </article>
           </div>
         </section>
@@ -208,7 +199,7 @@
           <div class="view-head">
             <div>
               <h1>Programación semanal</h1>
-              <p class="muted">Hora Argentina. Nunca corta un tema en curso: cambia al terminar la canción actual.</p>
+              <p class="muted">Nunca corta un tema en curso: cambia al terminar la canción actual.</p>
             </div>
             <button id="btnNuevoBloque" class="btn btn-primary btn-sm" type="button">+ Nuevo bloque</button>
           </div>
@@ -298,7 +289,7 @@
             </summary>
             <div class="accordion-body">
               <div class="field">
-                <label>Interactions Endpoint URL (Discord Developer Portal)</label>
+                <label>Interactions Endpoint URL</label>
                 <div class="copy-bar">
                   <code id="discordEndpointUrl" class="mono">/api/discord/interactions</code>
                   <button id="btnCopiarEndpoint" class="btn btn-xs btn-secondary" type="button">Copiar</button>
@@ -388,20 +379,12 @@
         </div>
         <div class="form-row-2">
           <div class="field">
-            <label for="bloqueInicioH">Inicio (AR · 24h)</label>
-            <div class="time-24h">
-              <select id="bloqueInicioH" class="mono" aria-label="Hora inicio"></select>
-              <span class="time-sep">:</span>
-              <select id="bloqueInicioM" class="mono" aria-label="Minuto inicio"></select>
-            </div>
+            <label for="bloqueInicio">Inicio</label>
+            <input id="bloqueInicio" class="mono time-input" type="text" inputmode="numeric" maxlength="5" placeholder="18:00" autocomplete="off" required>
           </div>
           <div class="field">
-            <label for="bloqueFinH">Fin (AR · 24h)</label>
-            <div class="time-24h">
-              <select id="bloqueFinH" class="mono" aria-label="Hora fin"></select>
-              <span class="time-sep">:</span>
-              <select id="bloqueFinM" class="mono" aria-label="Minuto fin"></select>
-            </div>
+            <label for="bloqueFin">Fin</label>
+            <input id="bloqueFin" class="mono time-input" type="text" inputmode="numeric" maxlength="5" placeholder="20:00" autocomplete="off" required>
           </div>
         </div>
         <div class="field">
@@ -451,7 +434,7 @@
         <div class="field">
           <label for="locTipo">Tipo de locución</label>
           <select id="locTipo">
-            <option value="general">Separador general (rotación automática)</option>
+            <option value="general">Separador general</option>
             <option value="intro">Intro de playlist / bloque</option>
           </select>
         </div>
@@ -459,7 +442,7 @@
           <label>Archivo de audio</label>
           <label class="dropzone" for="locArchivo">
             <input id="locArchivo" type="file" accept="audio/*" hidden required>
-            <span id="locArchivoLabel">Elegir archivo (.mp3, .wav, .m4a, .ogg)</span>
+            <span id="locArchivoLabel">Elegir archivo de audio</span>
           </label>
         </div>
         <div class="modal-foot">
@@ -484,7 +467,7 @@
           <input id="creadorNombre" type="text" maxlength="50" placeholder="Ej. Trini" required>
         </div>
         <div class="field">
-          <label for="creadorDiscordId">Discord User ID <span class="opt">(habilita /envivo)</span></label>
+          <label for="creadorDiscordId">Discord User ID</label>
           <input id="creadorDiscordId" type="text" inputmode="numeric" class="mono" placeholder="123456789012345678">
         </div>
         <div class="form-row-2">
@@ -513,6 +496,6 @@
   <audio id="audioMonitor" preload="none"></audio>
   <audio id="audioPreview" preload="none"></audio>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/dj/dj.js?v=3" defer></script>
+  <script src="/dj/dj.js?v=4" defer></script>
 </body>
 </html>

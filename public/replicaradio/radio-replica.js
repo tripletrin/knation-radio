@@ -496,7 +496,6 @@
             <div class="kn-rr-panel-hdr">
               <div class="kn-rr-ptabs">
                 <button type="button" class="kn-rr-ptab" data-rr-tab="chat">💬 Chat en vivo</button>
-                <button type="button" class="kn-rr-ptab" data-rr-tab="pedidos">🎵 Pedí tu tema</button>
               </div>
               <div class="kn-rr-nick-bar" id="kn-rr-nick-bar"></div>
               <button type="button" class="kn-rr-nick-edit" id="kn-rr-panel-close" title="Minimizar panel" aria-label="Minimizar panel">✕</button>
@@ -509,24 +508,6 @@
                 <input type="text" class="kn-rr-inp" id="kn-rr-chat-inp" maxlength="220" placeholder="Escribí un mensaje para la radio…" autocomplete="off">
                 <button type="submit" class="kn-rr-send" id="kn-rr-chat-send">Enviar</button>
               </form>
-            </div>
-
-            <div class="kn-rr-req-grid" id="kn-rr-tab-pedidos" style="display:none">
-              <form class="kn-rr-req-form" id="kn-rr-req-form">
-                <div class="kn-rr-req-row">
-                  <input type="text" class="kn-rr-inp" id="kn-rr-req-banda" maxlength="45" placeholder="Banda / Artista (ej: Stray Kids)" required>
-                  <input type="text" class="kn-rr-inp" id="kn-rr-req-cancion" maxlength="65" placeholder="Canción (ej: Chk Chk Boom)" required>
-                </div>
-                <input type="text" class="kn-rr-inp" id="kn-rr-req-msg" maxlength="120" placeholder="Saludo o dedicatoria (opcional)">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-                  <span class="kn-rr-feedback" id="kn-rr-req-fb"></span>
-                  <button type="submit" class="kn-rr-send" id="kn-rr-req-send">Enviar pedido</button>
-                </div>
-              </form>
-              <div class="kn-rr-req-list">
-                <div class="kn-rr-req-list-t">Últimos pedidos</div>
-                <div id="kn-rr-req-items"></div>
-              </div>
             </div>
             </div>
           </div>
@@ -723,7 +704,7 @@
       }
     });
     audioEl.addEventListener("waiting", () => {
-      if (reproduciendo) nowLblEl.textContent = "Cargando buffer…";
+      if (reproduciendo && !audioSonandoReal) nowLblEl.textContent = "Conectando…";
     });
     audioEl.addEventListener("stalled", () => {
       if (reproduciendo && Date.now() - ultimoAvanceTs > 6000) programarReconexion();
@@ -733,7 +714,7 @@
 
     function iniciarAudio() {
       reproduciendo = true;
-      nowLblEl.textContent = "Conectando señal en vivo…";
+      nowLblEl.textContent = "Conectando…";
       conectarStreamFresco();
       if (!timerReloj) {
         timerReloj = setInterval(() => {
@@ -774,7 +755,13 @@
     }
 
     // ── 6. Estado al aire + SSE en tiempo real ──
-    const etiquetasOrigen = { dj: "DJ en vivo", pedido: "Pedido del chat", respaldo: "Rotación 24/7" };
+    const etiquetasOrigen = {
+      live: "EN VIVO",
+      dj: "DJ en vivo",
+      programado: "Programación",
+      locucion: "K-Nation Radio",
+      respaldo: "Rotación 24/7"
+    };
     let pintarColaDj = null;
     let pintarStatsDj = null;
 
@@ -791,14 +778,14 @@
       const nextListEl = document.getElementById("kn-rr-next-list");
       if (nextListEl) {
         const proximas = [];
+        const agregar = (item) => {
+          if (!item || !item.titulo || item.origen === "locucion") return;
+          if (proximas.length < 3 && !proximas.includes(item.titulo)) proximas.push(item.titulo);
+        };
         const pre = aireActual.motor && aireActual.motor.proximaPrecargada;
-        if (pre && pre.titulo) proximas.push(pre.titulo);
-        if (Array.isArray(aireActual.cola)) {
-          for (const c of aireActual.cola) {
-            if (proximas.length >= 3) break;
-            if (c && c.titulo && !proximas.includes(c.titulo)) proximas.push(c.titulo);
-          }
-        }
+        agregar(pre);
+        if (Array.isArray(aireActual.cola)) aireActual.cola.forEach(agregar);
+        if (Array.isArray(aireActual.proximasProgramadas)) aireActual.proximasProgramadas.forEach(agregar);
         nextListEl.innerHTML = proximas.length
           ? proximas.map((t, i) => `<div class="kn-rr-sched-item" title="${esc(t)}"><b>${i + 1}.</b> <span>${esc(t)}</span></div>`).join("")
           : '<div class="kn-rr-sched-item"><b>♪</b> <span>K-Pop 24/7 en vivo</span></div>';
@@ -806,26 +793,17 @@
 
       const djProg = document.getElementById("kn-rr-dj-prog");
       if (djProg && document.activeElement !== djProg) djProg.value = aireActual.programa || "";
-      const botBtn = document.getElementById("kn-rr-dj-bot");
-      if (botBtn) {
-        const on = aireActual.botActivo !== false;
-        botBtn.textContent = on ? "🤖 Bot: ON" : "🤖 Bot: OFF";
-        botBtn.style.opacity = on ? "1" : "0.65";
-      }
       if (typeof pintarColaDj === "function") pintarColaDj();
       if (typeof pintarStatsDj === "function") pintarStatsDj();
       actualizarMediaSession();
     }
 
-    // ── 7. Chat en vivo + Apodo editable + Pedí tu tema ──
+    // ── 7. Chat en vivo + Apodo editable ──
     const panelEl = document.getElementById("kn-rr-panel");
     const tabChat = document.getElementById("kn-rr-tab-chat");
-    const tabPedidos = document.getElementById("kn-rr-tab-pedidos");
     const msgsEl = document.getElementById("kn-rr-chat-msgs");
-    const reqItemsEl = document.getElementById("kn-rr-req-items");
     const nickBar = document.getElementById("kn-rr-nick-bar");
     const mensajesMem = [];
-    const pedidosMem = [];
     let conectadosTxt = "● 1 en vivo";
     let tabActual = "";
 
@@ -861,17 +839,10 @@
 
     function pintarMensajes() {
       msgsEl.innerHTML = mensajesMem.map((m) => {
-        const cls = m.tipo === "pedido" ? "pedido" : m.tipo === "sistema" ? "sistema" : "";
-        const pref = m.tipo === "pedido" ? "🎵 " : "";
-        return `<div class="kn-rr-msg ${cls}"><span class="kn-rr-msg-h">${esc(m.hora || "")}</span><span class="kn-rr-msg-a" style="color:${esc(m.color || "#2b7bb9")}">${pref}${esc(m.apodo)}</span><span>${esc(m.texto)}</span></div>`;
+        const cls = m.tipo === "sistema" ? "sistema" : "";
+        return `<div class="kn-rr-msg ${cls}"><span class="kn-rr-msg-h">${esc(m.hora || "")}</span><span class="kn-rr-msg-a" style="color:${esc(m.color || "#2b7bb9")}">${esc(m.apodo)}</span><span>${esc(m.texto)}</span></div>`;
       }).join("");
       msgsEl.scrollTop = msgsEl.scrollHeight;
-    }
-
-    function pintarPedidos() {
-      reqItemsEl.innerHTML = pedidosMem.length
-        ? pedidosMem.map((p) => `<div class="kn-rr-req-it"><b>${esc(p.banda)}</b> — ${esc(p.cancion)} <span style="color:#9ca3af">· ${esc(p.apodo)} (${esc(p.hora || "")})</span>${esDj ? ` <button type="button" class="kn-rr-nick-edit" data-dj-cargar="${esc(`${p.banda} — ${p.cancion}`)}">Cargar en DJ</button>` : ""}${p.mensaje ? `<div style="color:#6b7280;font-style:italic">“${esc(p.mensaje)}”</div>` : ""}</div>`).join("")
-        : '<div style="font-size:12px;color:#9ca3af">Todavía no hay pedidos. ¡Sé el primero!</div>';
     }
 
     function actualizarConectados(n) {
@@ -889,10 +860,9 @@
       }
       tabActual = tab;
       panelEl.classList.add("open");
-      tabChat.style.display = tab === "chat" ? "flex" : "none";
-      tabPedidos.style.display = tab === "pedidos" ? "grid" : "none";
+      tabChat.style.display = "flex";
       panelEl.querySelectorAll("[data-rr-tab]").forEach((b) => b.classList.toggle("act", b.dataset.rrTab === tab));
-      if (tab === "chat") setTimeout(() => { msgsEl.scrollTop = msgsEl.scrollHeight; }, 40);
+      setTimeout(() => { msgsEl.scrollTop = msgsEl.scrollHeight; }, 40);
     }
 
     // Conexión SSE con reconexión resiliente
@@ -902,10 +872,9 @@
       es.addEventListener("init", (ev) => {
         try {
           const d = JSON.parse(ev.data || "{}");
-          mensajesMem.length = 0; pedidosMem.length = 0;
+          mensajesMem.length = 0;
           if (Array.isArray(d.mensajes)) mensajesMem.push(...d.mensajes);
-          if (Array.isArray(d.pedidos)) pedidosMem.push(...d.pedidos);
-          pintarMensajes(); pintarPedidos(); actualizarConectados(d.conectados);
+          pintarMensajes(); actualizarConectados(d.conectados);
           if (d.alAire) aplicarEstadoAire(d.alAire);
         } catch {}
       });
@@ -915,14 +884,6 @@
           const m = JSON.parse(ev.data || "{}");
           if (m && m.id && !mensajesMem.some((x) => x.id === m.id)) {
             mensajesMem.push(m); if (mensajesMem.length > 60) mensajesMem.shift(); pintarMensajes();
-          }
-        } catch {}
-      });
-      es.addEventListener("pedido", (ev) => {
-        try {
-          const p = JSON.parse(ev.data || "{}");
-          if (p && p.id && !pedidosMem.some((x) => x.id === p.id)) {
-            pedidosMem.unshift(p); if (pedidosMem.length > 30) pedidosMem.pop(); pintarPedidos();
           }
         } catch {}
       });
@@ -991,29 +952,6 @@
         if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo enviar.");
         inp.value = "";
       } catch (err) { alert(err.message); } finally { btn.disabled = false; inp.focus(); }
-    });
-
-    document.getElementById("kn-rr-req-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const bInp = document.getElementById("kn-rr-req-banda");
-      const cInp = document.getElementById("kn-rr-req-cancion");
-      const mInp = document.getElementById("kn-rr-req-msg");
-      const fb = document.getElementById("kn-rr-req-fb");
-      const btn = document.getElementById("kn-rr-req-send");
-      btn.disabled = true; fb.textContent = ""; fb.className = "kn-rr-feedback";
-      try {
-        const r = await fetch(`${rrOrigin}/api/public/replicaradio/pedido`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ apodo, banda: bInp.value, cancion: cInp.value, mensaje: mInp.value })
-        });
-        const j = await r.json();
-        if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo enviar el pedido.");
-        bInp.value = ""; cInp.value = ""; mInp.value = "";
-        fb.textContent = "✓ ¡Pedido enviado! Ya entró a la cola de K-Nation Radio.";
-        fb.className = "kn-rr-feedback ok";
-      } catch (err) {
-        fb.textContent = err.message; fb.className = "kn-rr-feedback err";
-      } finally { btn.disabled = false; }
     });
 
     // ── 9. Navegación PJAX con historial real ──

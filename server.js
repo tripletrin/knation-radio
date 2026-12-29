@@ -17,8 +17,14 @@ const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
 const cfg = require("./lib/config");
+const { limpiarTituloKpop } = require("./lib/util");
 const radioDemo = require("./lib/radio-demo");
 const radioAuth = require("./lib/radio-auth");
+
+const listarBibliotecaLimpia = () => radioDemo.listarMp3Respaldo().map((x) => {
+  const fmt = limpiarTituloKpop(x.nombre, "");
+  return { nombre: x.nombre, titulo: fmt.completo, artista: fmt.artista, cancion: fmt.cancion };
+});
 
 const app = express();
 app.disable("x-powered-by");
@@ -145,7 +151,7 @@ app.get("/api/dj/resumen", radioAuth.exigirDj, (_req, res) => {
     calendario: radioDemo.scheduler.listarBloques(),
     locuciones: radioDemo.scheduler.listarLocuciones(),
     creadores: radioDemo.discord.listarCreadores(),
-    biblioteca: radioDemo.listarMp3Respaldo().map((x) => ({ nombre: x.nombre }))
+    biblioteca: listarBibliotecaLimpia()
   });
 });
 
@@ -293,7 +299,7 @@ app.post("/api/dj/discord/registrar", radioAuth.exigirDj, ah(async (_req, res) =
 // Biblioteca MP3 local (colchón aleatorio)
 app.get("/api/dj/biblioteca", radioAuth.exigirDj, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ ok: true, archivos: radioDemo.listarMp3Respaldo().map((x) => ({ nombre: x.nombre })) });
+  res.json({ ok: true, archivos: listarBibliotecaLimpia() });
 });
 
 app.post(
@@ -317,7 +323,7 @@ app.post(
       ok: true,
       archivo: nombreLimpio,
       bytes: req.body.length,
-      archivos: radioDemo.listarMp3Respaldo().map((x) => ({ nombre: x.nombre }))
+      archivos: listarBibliotecaLimpia()
     });
   }
 );
@@ -458,7 +464,7 @@ app.get(["/", "/replicaradio", "/replicaradio/"], ah(async (req, res) => {
   const proto = esHttps(req) ? "https" : "http";
   const host = req.get("host");
   const origin = `${proto}://${host}`;
-  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=15`;
+  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=16`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/<head([^>]*)>/i, '<head$1><base href="https://www.knation.com.ar/">');
   } else {
