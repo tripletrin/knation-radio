@@ -3,359 +3,508 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>K-Nation Radio · Portal DJ</title>
+  <title>K-Nation Radio · Estudio DJ</title>
+  <meta name="description" content="Cabina y portal de gestión para DJs de K-Nation Radio 24/7.">
   <link rel="icon" href="/replicaradio/logo-knation-radio.webp">
-  <link rel="stylesheet" href="/dj/dj.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/dj/dj.css?v=2">
 </head>
 <body>
-  <!-- Pantalla de acceso (solo si RADIO_DJ_PASSWORD está activa) -->
+  <!-- Acceso DJ (solo si RADIO_DJ_PASSWORD está activa) -->
   <div id="loginGate" class="login-gate hidden">
     <div class="login-card">
       <img src="/replicaradio/logo-knation-radio.webp" alt="K-Nation Radio" class="login-logo">
-      <h1>Portal DJ · K-Nation</h1>
-      <p class="muted">Ingresá la clave del estudio para gestionar la radio.</p>
+      <h1>Estudio DJ</h1>
+      <p class="muted">Ingresá la clave de cabina para administrar K-Nation Radio.</p>
       <form id="loginForm" class="stack">
-        <input id="loginClave" type="password" placeholder="Clave DJ" autocomplete="current-password" required>
-        <button type="submit" class="btn btn-primary btn-lg">Entrar al estudio</button>
+        <input id="loginClave" type="password" placeholder="Clave del estudio" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary btn-lg">Entrar a cabina</button>
       </form>
       <p id="loginError" class="err-msg hidden"></p>
     </div>
   </div>
 
-  <!-- App principal -->
-  <div id="appShell" class="app-shell hidden">
-    <header class="topbar">
-      <div class="topbar-brand">
+  <!-- Workspace principal -->
+  <div id="appShell" class="shell hidden">
+    <!-- Sidebar fija en desktop -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
         <img src="/replicaradio/logo-knation-radio.webp" alt="K-Nation" class="brand-logo">
-        <div>
-          <div class="brand-title">K-Nation DJ</div>
-          <div class="brand-sub">
-            <span id="relojAr">--:--</span> AR ·
-            <span id="oyentesBadge">0 oyentes</span>
+        <div class="brand-copy">
+          <div class="brand-name">K-Nation</div>
+          <div class="brand-tag">Estudio DJ</div>
+        </div>
+      </div>
+
+      <div class="status-meta">
+        <div class="status-row">
+          <span class="status-label">Hora AR</span>
+          <span id="relojAr" class="mono">--:--</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">Oyentes</span>
+          <span id="oyentesBadge" class="mono">0</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Navegación del estudio">
+        <button class="nav-item active" data-tab="aire" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+          <span>Al Aire</span>
+        </button>
+        <button class="nav-item" data-tab="calendario" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span>Calendario</span>
+        </button>
+        <button class="nav-item" data-tab="locuciones" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          <span>Locuciones</span>
+        </button>
+        <button class="nav-item" data-tab="creadores" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Creadores</span>
+        </button>
+        <button class="nav-item" data-tab="biblioteca" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>Biblioteca</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <button id="btnMonitor" class="btn btn-monitor" type="button">
+          <svg class="ico-play" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <svg class="ico-stop hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          <span class="monitor-label">Escuchar señal</span>
+        </button>
+        <div class="sidebar-links">
+          <a href="/replicaradio" target="_blank" rel="noopener" class="text-link">Abrir demo</a>
+          <button id="btnLogout" class="text-link hidden" type="button">Cerrar sesión</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Contenido principal -->
+    <div class="workspace">
+      <!-- Header compacto solo en mobile -->
+      <header class="mobile-header">
+        <div class="mobile-brand">
+          <img src="/replicaradio/logo-knation-radio.webp" alt="K-Nation" class="brand-logo sm">
+          <div>
+            <div class="brand-name sm">K-Nation DJ</div>
+            <div class="mobile-sub"><span id="relojArMob" class="mono">--:--</span> · <span id="oyentesMob">0</span> oyentes</div>
           </div>
         </div>
-      </div>
-      <div class="topbar-actions">
-        <button id="btnMonitor" class="btn btn-chip" type="button" title="Escuchar la radio en vivo">▶ Escuchar</button>
-        <a href="/replicaradio" target="_blank" rel="noopener" class="btn btn-chip">Demo</a>
-        <button id="btnLogout" class="btn btn-chip hidden" type="button">Salir</button>
-      </div>
-    </header>
-
-    <!-- Banner de Live Activo (Prioridad 0) -->
-    <section id="liveBanner" class="live-banner hidden">
-      <div class="live-banner-info">
-        <span class="live-dot"></span>
-        <div>
-          <div id="liveBannerTitulo" class="live-banner-title">EN VIVO</div>
-          <div id="liveBannerSub" class="live-banner-sub">Transmitiendo audio en directo</div>
+        <div class="mobile-actions">
+          <button id="btnMonitorMob" class="btn btn-sm btn-monitor-mob" type="button">Escuchar</button>
+          <button id="btnLogoutMob" class="btn btn-sm btn-ghost hidden" type="button">Salir</button>
         </div>
-      </div>
-      <button id="btnCortarLive" class="btn btn-danger" type="button">⏹ Cortar Live</button>
-    </section>
+      </header>
 
-    <!-- Navegación desktop / mobile bottom bar -->
-    <nav class="tabs-nav" aria-label="Secciones DJ">
-      <button class="tab-btn active" data-tab="aire" type="button">
-        <span class="tab-ico">📻</span><span>Al Aire</span>
+      <!-- Banner persistente cuando hay Live de creador (Prioridad 0) -->
+      <div id="liveBanner" class="live-strip hidden">
+        <div class="live-strip-left">
+          <span class="live-badge">EN VIVO</span>
+          <div class="live-strip-copy">
+            <strong id="liveBannerTitulo">Transmisión en vivo</strong>
+            <span id="liveBannerSub" class="muted">Audio directo</span>
+          </div>
+        </div>
+        <button id="btnCortarLive" class="btn btn-danger btn-sm" type="button">Cortar live</button>
+      </div>
+
+      <!-- Barra mini persistente "Sonando ahora" (visible en otras pestañas) -->
+      <div id="miniOnAir" class="mini-onair hidden">
+        <div class="mini-onair-left">
+          <span id="miniOrigen" class="tag">Radio</span>
+          <div class="mini-onair-text">
+            <span id="miniTitulo" class="mini-title">K-Nation Radio</span>
+            <span id="miniPrograma" class="mini-prog">K-Nation Radio 24/7</span>
+          </div>
+        </div>
+        <button id="btnMiniSkip" class="btn btn-xs btn-secondary" type="button">Siguiente</button>
+      </div>
+
+      <main class="content">
+        <!-- ==================== TAB 1: AL AIRE ==================== -->
+        <section id="tab-aire" class="view active">
+          <div class="view-head">
+            <div>
+              <h1>Cabina al aire</h1>
+              <p class="muted">Control en tiempo real de la transmisión, cola y pedidos.</p>
+            </div>
+            <div class="head-actions">
+              <button id="btnToggleBot" class="btn btn-secondary btn-sm" type="button">Auto-Bot: ON</button>
+              <button id="btnSiguiente" class="btn btn-primary btn-sm" type="button">Siguiente tema</button>
+            </div>
+          </div>
+
+          <div class="grid-aire">
+            <!-- Columna izquierda: Now Playing + Control rápido -->
+            <div class="col-stack">
+              <article class="panel hero-now">
+                <div class="hero-now-top">
+                  <span id="nowOrigen" class="tag">Respaldo</span>
+                  <span id="nowPrograma" class="hero-prog">K-Nation Radio 24/7</span>
+                </div>
+                <div class="hero-now-main">
+                  <div class="cover-wrap">
+                    <img id="nowPortada" class="cover-img hidden" alt="Portada">
+                    <div id="nowPortadaFallback" class="cover-fallback">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                    </div>
+                  </div>
+                  <div class="hero-now-copy">
+                    <div id="nowTitulo" class="hero-title">Cargando señal...</div>
+                    <div id="nowSub" class="hero-sub">Conectando con el motor de audio</div>
+                  </div>
+                </div>
+                <div id="nowBloqueInfo" class="bloque-callout hidden"></div>
+              </article>
+
+              <article class="panel">
+                <div class="panel-head">
+                  <h2>Poner tema o playlist</h2>
+                </div>
+                <form id="formControlDj" class="stack">
+                  <div class="field">
+                    <label for="djYoutubeUrl">Link de YouTube (video o playlist pública)</label>
+                    <input id="djYoutubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=... o ?list=...">
+                  </div>
+                  <div class="field">
+                    <label for="djTitulo">Título o búsqueda manual <span class="opt">(opcional)</span></label>
+                    <input id="djTitulo" type="text" maxlength="90" placeholder="Ej. Stray Kids -Chk Chk Boom">
+                  </div>
+                  <div class="btn-group">
+                    <button id="btnPonerYa" type="submit" class="btn btn-primary">Poner ahora</button>
+                    <button id="btnEncolar" type="button" class="btn btn-secondary">Sumar a cola</button>
+                  </div>
+                </form>
+              </article>
+            </div>
+
+            <!-- Columna derecha: Cola / Pedidos con sub-tabs -->
+            <article class="panel panel-queue">
+              <div class="seg-head">
+                <div class="seg-tabs">
+                  <button class="seg-btn active" data-subtab="cola" type="button">Cola <span id="colaCount" class="count-badge">0</span></button>
+                  <button class="seg-btn" data-subtab="pedidos" type="button">Pedidos <span id="pedidosCount" class="count-badge">0</span></button>
+                </div>
+                <button id="btnVaciarCola" class="btn btn-xs btn-ghost" type="button">Vaciar cola</button>
+              </div>
+              <div id="subtab-cola" class="subtab-panel active">
+                <div id="colaLista" class="clean-list"></div>
+              </div>
+              <div id="subtab-pedidos" class="subtab-panel">
+                <div id="pedidosLista" class="clean-list"></div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 2: CALENDARIO ==================== -->
+        <section id="tab-calendario" class="view">
+          <div class="view-head">
+            <div>
+              <h1>Programación semanal</h1>
+              <p class="muted">Hora Argentina. Nunca corta un tema en curso: cambia al terminar la canción actual.</p>
+            </div>
+            <button id="btnNuevoBloque" class="btn btn-primary btn-sm" type="button">+ Nuevo bloque</button>
+          </div>
+
+          <!-- Filtro rápido de días (útil en mobile y vista enfocada) -->
+          <div class="day-bar" id="filtroDias">
+            <button class="day-pill active" data-dia="todos" type="button">Semana completa</button>
+            <button class="day-pill" data-dia="1" type="button">Lun</button>
+            <button class="day-pill" data-dia="2" type="button">Mar</button>
+            <button class="day-pill" data-dia="3" type="button">Mié</button>
+            <button class="day-pill" data-dia="4" type="button">Jue</button>
+            <button class="day-pill" data-dia="5" type="button">Vie</button>
+            <button class="day-pill" data-dia="6" type="button">Sáb</button>
+            <button class="day-pill" data-dia="0" type="button">Dom</button>
+          </div>
+
+          <div id="calendarioGrid" class="cal-grid"></div>
+        </section>
+
+        <!-- ==================== TAB 3: LOCUCIONES ==================== -->
+        <section id="tab-locuciones" class="view">
+          <div class="view-head">
+            <div>
+              <h1>Locuciones y separadores</h1>
+              <p class="muted">Audios de la radio que suenan automáticamente entre canciones o al abrir un bloque.</p>
+            </div>
+            <button id="btnAbrirSubirLoc" class="btn btn-primary btn-sm" type="button">+ Subir audio</button>
+          </div>
+
+          <div class="grid-two">
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Rotación automática</h2>
+              </div>
+              <p class="muted small">Los separadores de tipo <strong>General</strong> se intercalan sin cortar temas.</p>
+              <form id="formConfigLoc" class="stack">
+                <label class="switch-row">
+                  <input id="locCfgActivo" type="checkbox">
+                  <span class="switch-ui"></span>
+                  <span>Activar separadores automáticos</span>
+                </label>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="locCfgModo">Modo</label>
+                    <select id="locCfgModo">
+                      <option value="canciones">Cada X canciones</option>
+                      <option value="minutos">Cada X minutos</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label id="locCfgValorLabel" for="locCfgValor">Cantidad</label>
+                    <input id="locCfgValor" type="number" min="1" max="180" value="4">
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-secondary">Guardar frecuencia</button>
+              </form>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <h2>Audios cargados <span id="locCount" class="count-badge">0</span></h2>
+              </div>
+              <div id="locucionesLista" class="clean-list"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 4: CREADORES ==================== -->
+        <section id="tab-creadores" class="view">
+          <div class="view-head">
+            <div>
+              <h1>Creadores en vivo</h1>
+              <p class="muted">Retransmisión prioritaria desde Twitch o TikTok Live vía <code>/envivo</code> en Discord o desde acá.</p>
+            </div>
+            <button id="btnNuevoCreador" class="btn btn-primary btn-sm" type="button">+ Nuevo creador</button>
+          </div>
+
+          <div id="creadoresLista" class="creators-grid"></div>
+
+          <details class="panel accordion">
+            <summary class="accordion-head">
+              <div>
+                <strong>Configuración del Bot de Discord</strong>
+                <span class="muted small">Interactions URL, estado de credenciales y registro de comandos</span>
+              </div>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="accordion-body">
+              <div class="field">
+                <label>Interactions Endpoint URL (Discord Developer Portal)</label>
+                <div class="copy-bar">
+                  <code id="discordEndpointUrl" class="mono">/api/discord/interactions</code>
+                  <button id="btnCopiarEndpoint" class="btn btn-xs btn-secondary" type="button">Copiar</button>
+                </div>
+              </div>
+              <div id="discordStatusPills" class="status-pills"></div>
+              <button id="btnRegistrarDiscord" class="btn btn-secondary btn-sm" type="button">Registrar /envivo, /terminar y /radio</button>
+            </div>
+          </details>
+        </section>
+
+        <!-- ==================== TAB 5: BIBLIOTECA ==================== -->
+        <section id="tab-biblioteca" class="view">
+          <div class="view-head">
+            <div>
+              <h1>Biblioteca local <span id="bibCount" class="count-badge">0</span></h1>
+              <p class="muted">Base de MP3 aleatorios cuando no hay bloque programado ni live activo.</p>
+            </div>
+            <label class="btn btn-primary btn-sm upload-btn">
+              <input id="mp3Archivo" type="file" accept=".mp3,audio/mpeg" hidden>
+              <span id="lblSubirMp3">+ Subir MP3</span>
+            </label>
+          </div>
+
+          <article class="panel">
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="bibFiltro" type="search" placeholder="Buscar por artista o canción...">
+            </div>
+            <div id="bibliotecaLista" class="clean-list compact"></div>
+          </article>
+        </section>
+      </main>
+    </div>
+
+    <!-- Navegación inferior solo en mobile -->
+    <nav class="mobile-nav" aria-label="Navegación móvil">
+      <button class="mnav-item active" data-tab="aire" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+        <span>Al Aire</span>
       </button>
-      <button class="tab-btn" data-tab="calendario" type="button">
-        <span class="tab-ico">📅</span><span>Calendario</span>
+      <button class="mnav-item" data-tab="calendario" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>Grilla</span>
       </button>
-      <button class="tab-btn" data-tab="locuciones" type="button">
-        <span class="tab-ico">🎙️</span><span>Locuciones</span>
+      <button class="mnav-item" data-tab="locuciones" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+        <span>Voces</span>
       </button>
-      <button class="tab-btn" data-tab="creadores" type="button">
-        <span class="tab-ico">🔴</span><span>Creadores</span>
+      <button class="mnav-item" data-tab="creadores" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+        <span>Lives</span>
       </button>
-      <button class="tab-btn" data-tab="biblioteca" type="button">
-        <span class="tab-ico">🎵</span><span>Biblioteca</span>
+      <button class="mnav-item" data-tab="biblioteca" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span>MP3</span>
       </button>
     </nav>
-
-    <main class="main-content">
-      <!-- TAB 1: AL AIRE -->
-      <section id="tab-aire" class="tab-panel active">
-        <div class="card now-card">
-          <div class="now-head">
-            <span id="nowOrigen" class="pill pill-muted">Respaldo</span>
-            <span id="nowPrograma" class="now-programa">K-Nation Radio 24/7</span>
-          </div>
-          <div class="now-body">
-            <img id="nowPortada" class="now-cover hidden" alt="Portada">
-            <div class="now-meta">
-              <div id="nowTitulo" class="now-titulo">Cargando estado...</div>
-              <div id="nowSub" class="muted small">Esperando señal del motor</div>
-            </div>
-          </div>
-          <div class="now-controls">
-            <button id="btnSiguiente" class="btn btn-primary" type="button">⏭ Siguiente tema</button>
-            <button id="btnToggleBot" class="btn btn-outline" type="button">🤖 Bot pedidos: ON</button>
-          </div>
-          <div id="nowBloqueInfo" class="info-strip hidden"></div>
-        </div>
-
-        <div class="card">
-          <h2>Control rápido DJ</h2>
-          <form id="formControlDj" class="stack">
-            <label class="field">
-              <span>Link de YouTube (canción o playlist pública)</span>
-              <input id="djYoutubeUrl" type="url" placeholder="https://www.youtube.com/watch?v=... o ?list=...">
-            </label>
-            <label class="field">
-              <span>Título manual o búsqueda (opcional)</span>
-              <input id="djTitulo" type="text" maxlength="90" placeholder="Ej. BTS - Dynamite">
-            </label>
-            <div class="row-btns">
-              <button id="btnPonerYa" type="submit" class="btn btn-primary">▶ Poner YA</button>
-              <button id="btnEncolar" type="button" class="btn btn-outline">＋ Sumar a cola</button>
-            </div>
-          </form>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h2>Cola de reproducción (<span id="colaCount">0</span>)</h2>
-            <button id="btnVaciarCola" class="btn btn-xs btn-ghost" type="button">Vaciar</button>
-          </div>
-          <div id="colaLista" class="list-stack"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h2>Pedidos recientes del chat</h2>
-          </div>
-          <div id="pedidosLista" class="list-stack"></div>
-        </div>
-      </section>
-
-      <!-- TAB 2: CALENDARIO SEMANAL -->
-      <section id="tab-calendario" class="tab-panel">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>Programación semanal</h2>
-              <p class="muted small">Hora Argentina. Al terminar un bloque nunca corta la canción en curso; espera a que finalice.</p>
-            </div>
-            <button id="btnNuevoBloque" class="btn btn-primary btn-sm" type="button">＋ Nuevo bloque</button>
-          </div>
-
-          <div class="day-filter" id="filtroDias">
-            <button class="chip active" data-dia="todos" type="button">Todos</button>
-            <button class="chip" data-dia="1" type="button">Lun</button>
-            <button class="chip" data-dia="2" type="button">Mar</button>
-            <button class="chip" data-dia="3" type="button">Mié</button>
-            <button class="chip" data-dia="4" type="button">Jue</button>
-            <button class="chip" data-dia="5" type="button">Vie</button>
-            <button class="chip" data-dia="6" type="button">Sáb</button>
-            <button class="chip" data-dia="0" type="button">Dom</button>
-          </div>
-
-          <div id="bloquesLista" class="list-stack"></div>
-        </div>
-
-        <!-- Formulario crear/editar bloque -->
-        <div id="cardFormBloque" class="card hidden">
-          <div class="card-head">
-            <h2 id="tituloFormBloque">Nuevo bloque programado</h2>
-            <button id="btnCancelarBloque" class="btn btn-xs btn-ghost" type="button">Cerrar</button>
-          </div>
-          <form id="formBloque" class="stack">
-            <input type="hidden" id="bloqueId">
-            <label class="field">
-              <span>Título del bloque / programa</span>
-              <input id="bloqueTitulo" type="text" maxlength="60" placeholder="Ej. Zona BTS, Sección Boy Groups, Momento SM" required>
-            </label>
-            <div class="field">
-              <span>Días de la semana</span>
-              <div class="day-picker" id="bloqueDiasPicker">
-                <button type="button" class="day-toggle" data-dia="1">Lun</button>
-                <button type="button" class="day-toggle" data-dia="2">Mar</button>
-                <button type="button" class="day-toggle" data-dia="3">Mié</button>
-                <button type="button" class="day-toggle" data-dia="4">Jue</button>
-                <button type="button" class="day-toggle" data-dia="5">Vie</button>
-                <button type="button" class="day-toggle" data-dia="6">Sáb</button>
-                <button type="button" class="day-toggle" data-dia="0">Dom</button>
-              </div>
-            </div>
-            <div class="grid-2">
-              <label class="field">
-                <span>Hora inicio (AR)</span>
-                <input id="bloqueInicio" type="time" value="18:00" required>
-              </label>
-              <label class="field">
-                <span>Hora fin (AR)</span>
-                <input id="bloqueFin" type="time" value="20:00" required>
-              </label>
-            </div>
-            <label class="field">
-              <span>Link de playlist pública de YouTube</span>
-              <input id="bloqueUrl" type="url" placeholder="https://www.youtube.com/playlist?list=..." required>
-            </label>
-            <div class="grid-2">
-              <label class="field">
-                <span>Orden de canciones</span>
-                <select id="bloqueOrden">
-                  <option value="aleatorio">Aleatorio</option>
-                  <option value="secuencial">En orden de la playlist</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>Locución de entrada (opcional)</span>
-                <select id="bloqueLocucion">
-                  <option value="">Sin locución de entrada</option>
-                </select>
-              </label>
-            </div>
-            <label class="check-row">
-              <input id="bloqueActivo" type="checkbox" checked>
-              <span>Bloque activo</span>
-            </label>
-            <button id="btnGuardarBloque" type="submit" class="btn btn-primary btn-lg">Guardar bloque</button>
-          </form>
-        </div>
-      </section>
-
-      <!-- TAB 3: LOCUCIONES Y SEPARADORES -->
-      <section id="tab-locuciones" class="tab-panel">
-        <div class="card">
-          <h2>Rotación automática de separadores</h2>
-          <p class="muted small">Se intercalan entre canciones sin cortar ningún tema. Las locuciones de tipo "Intro" solo suenan al iniciar el bloque al que están asignadas.</p>
-          <form id="formConfigLoc" class="stack">
-            <label class="check-row">
-              <input id="locCfgActivo" type="checkbox">
-              <span>Activar separadores generales automáticos</span>
-            </label>
-            <div class="grid-2">
-              <label class="field">
-                <span>Frecuencia por</span>
-                <select id="locCfgModo">
-                  <option value="canciones">Cantidad de canciones</option>
-                  <option value="minutos">Minutos transcurridos</option>
-                </select>
-              </label>
-              <label class="field">
-                <span id="locCfgValorLabel">Cada cuántas canciones</span>
-                <input id="locCfgValor" type="number" min="1" max="180" value="4">
-              </label>
-            </div>
-            <button type="submit" class="btn btn-outline">Guardar configuración</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <h2>Subir audio de locución</h2>
-          <form id="formSubirLoc" class="stack">
-            <label class="field">
-              <span>Nombre de la locución</span>
-              <input id="locNombre" type="text" maxlength="60" placeholder="Ej. Estás escuchando Radio K-Nation / Intro Zona BTS" required>
-            </label>
-            <label class="field">
-              <span>Tipo</span>
-              <select id="locTipo">
-                <option value="general">Separador general (rotación automática)</option>
-                <option value="intro">Intro de playlist / bloque</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Archivo de audio (.mp3, .wav, .m4a, .ogg)</span>
-              <input id="locArchivo" type="file" accept="audio/*" required>
-            </label>
-            <button id="btnSubirLoc" type="submit" class="btn btn-primary">⬆ Subir y normalizar audio</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <h2>Audios cargados (<span id="locCount">0</span>)</h2>
-          <div id="locucionesLista" class="list-stack"></div>
-        </div>
-      </section>
-
-      <!-- TAB 4: CREADORES & DISCORD BOT -->
-      <section id="tab-creadores" class="tab-panel">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>Creadores de K-Nation</h2>
-              <p class="muted small">Cuando un creador tira <code>/envivo</code> en Discord (o lo activás acá), se corta la música al instante y sale su audio en vivo.</p>
-            </div>
-            <button id="btnNuevoCreador" class="btn btn-primary btn-sm" type="button">＋ Creador</button>
-          </div>
-          <div id="creadoresLista" class="list-stack"></div>
-        </div>
-
-        <div id="cardFormCreador" class="card hidden">
-          <div class="card-head">
-            <h2 id="tituloFormCreador">Nuevo creador</h2>
-            <button id="btnCancelarCreador" class="btn btn-xs btn-ghost" type="button">Cerrar</button>
-          </div>
-          <form id="formCreador" class="stack">
-            <input type="hidden" id="creadorId">
-            <label class="field">
-              <span>Nombre del creador</span>
-              <input id="creadorNombre" type="text" maxlength="50" placeholder="Ej. Trini, Mili, Nico" required>
-            </label>
-            <label class="field">
-              <span>Discord User ID (para habilitar /envivo)</span>
-              <input id="creadorDiscordId" type="text" inputmode="numeric" placeholder="Ej. 123456789012345678">
-            </label>
-            <div class="grid-2">
-              <label class="field">
-                <span>Usuario de Twitch</span>
-                <input id="creadorTwitch" type="text" placeholder="sin @ ni link">
-              </label>
-              <label class="field">
-                <span>Usuario de TikTok</span>
-                <input id="creadorTiktok" type="text" placeholder="sin @ ni link">
-              </label>
-            </div>
-            <label class="check-row">
-              <input id="creadorActivo" type="checkbox" checked>
-              <span>Habilitado para salir al aire</span>
-            </label>
-            <button type="submit" class="btn btn-primary btn-lg">Guardar creador</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <h2>Conexión con Bot de Discord</h2>
-          <p class="muted small">Pegá esta URL en <strong>Discord Developer Portal → General Information → Interactions Endpoint URL</strong>:</p>
-          <div class="copy-box">
-            <code id="discordEndpointUrl">/api/discord/interactions</code>
-            <button id="btnCopiarEndpoint" class="btn btn-xs btn-outline" type="button">Copiar</button>
-          </div>
-          <div id="discordStatusPills" class="pills-row"></div>
-          <button id="btnRegistrarDiscord" class="btn btn-outline" type="button">⚡ Registrar comandos /envivo, /terminar y /radio</button>
-        </div>
-      </section>
-
-      <!-- TAB 5: BIBLIOTECA MP3 LOCAL -->
-      <section id="tab-biblioteca" class="tab-panel">
-        <div class="card">
-          <h2>Subir MP3 a la biblioteca aleatoria</h2>
-          <p class="muted small">Estos temas suenan en modo aleatorio cuando no hay ningún bloque programado ni live activo.</p>
-          <form id="formSubirMp3" class="stack">
-            <input id="mp3Archivo" type="file" accept=".mp3,audio/mpeg" required>
-            <button id="btnSubirMp3" type="submit" class="btn btn-primary">⬆ Subir MP3</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h2>Biblioteca local (<span id="bibCount">0</span> MP3)</h2>
-          </div>
-          <input id="bibFiltro" type="search" placeholder="Filtrar canción o artista..." class="search-input">
-          <div id="bibliotecaLista" class="list-stack compact"></div>
-        </div>
-      </section>
-    </main>
   </div>
 
-  <!-- Audio oculto para monitoreo y preview de locuciones -->
+  <!-- ==================== MODALES / BOTTOM SHEETS ==================== -->
+
+  <!-- Modal Bloque Calendario -->
+  <div id="modalBloque" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2 id="tituloFormBloque">Nuevo bloque</h2>
+        <button class="icon-close" data-close="modalBloque" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="formBloque" class="stack">
+        <input type="hidden" id="bloqueId">
+        <div class="field">
+          <label for="bloqueTitulo">Título del bloque</label>
+          <input id="bloqueTitulo" type="text" maxlength="60" placeholder="Ej. Zona BTS, Momento SM, Boy Groups" required>
+        </div>
+        <div class="field">
+          <label>Días</label>
+          <div class="day-picker" id="bloqueDiasPicker">
+            <button type="button" class="day-toggle" data-dia="1">Lun</button>
+            <button type="button" class="day-toggle" data-dia="2">Mar</button>
+            <button type="button" class="day-toggle" data-dia="3">Mié</button>
+            <button type="button" class="day-toggle" data-dia="4">Jue</button>
+            <button type="button" class="day-toggle" data-dia="5">Vie</button>
+            <button type="button" class="day-toggle" data-dia="6">Sáb</button>
+            <button type="button" class="day-toggle" data-dia="0">Dom</button>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="bloqueInicio">Inicio (AR)</label>
+            <input id="bloqueInicio" type="time" value="18:00" required>
+          </div>
+          <div class="field">
+            <label for="bloqueFin">Fin (AR)</label>
+            <input id="bloqueFin" type="time" value="20:00" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="bloqueUrl">Link de playlist pública de YouTube</label>
+          <input id="bloqueUrl" type="url" placeholder="https://www.youtube.com/playlist?list=..." required>
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="bloqueOrden">Orden</label>
+            <select id="bloqueOrden">
+              <option value="aleatorio">Aleatorio</option>
+              <option value="secuencial">En orden</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="bloqueLocucion">Intro de entrada</label>
+            <select id="bloqueLocucion">
+              <option value="">Ninguna</option>
+            </select>
+          </div>
+        </div>
+        <label class="switch-row">
+          <input id="bloqueActivo" type="checkbox" checked>
+          <span class="switch-ui"></span>
+          <span>Bloque activo</span>
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="modalBloque">Cancelar</button>
+          <button id="btnGuardarBloque" type="submit" class="btn btn-primary">Guardar bloque</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Subir Locución -->
+  <div id="modalLocucion" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2>Subir locución</h2>
+        <button class="icon-close" data-close="modalLocucion" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="formSubirLoc" class="stack">
+        <div class="field">
+          <label for="locNombre">Nombre</label>
+          <input id="locNombre" type="text" maxlength="60" placeholder="Ej. Estás escuchando Radio K-Nation" required>
+        </div>
+        <div class="field">
+          <label for="locTipo">Tipo de locución</label>
+          <select id="locTipo">
+            <option value="general">Separador general (rotación automática)</option>
+            <option value="intro">Intro de playlist / bloque</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Archivo de audio</label>
+          <label class="dropzone" for="locArchivo">
+            <input id="locArchivo" type="file" accept="audio/*" hidden required>
+            <span id="locArchivoLabel">Elegir archivo (.mp3, .wav, .m4a, .ogg)</span>
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="modalLocucion">Cancelar</button>
+          <button id="btnSubirLoc" type="submit" class="btn btn-primary">Subir y normalizar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Creador -->
+  <div id="modalCreador" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2 id="tituloFormCreador">Nuevo creador</h2>
+        <button class="icon-close" data-close="modalCreador" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="formCreador" class="stack">
+        <input type="hidden" id="creadorId">
+        <div class="field">
+          <label for="creadorNombre">Nombre</label>
+          <input id="creadorNombre" type="text" maxlength="50" placeholder="Ej. Trini" required>
+        </div>
+        <div class="field">
+          <label for="creadorDiscordId">Discord User ID <span class="opt">(habilita /envivo)</span></label>
+          <input id="creadorDiscordId" type="text" inputmode="numeric" class="mono" placeholder="123456789012345678">
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="creadorTwitch">Twitch</label>
+            <input id="creadorTwitch" type="text" placeholder="usuario">
+          </div>
+          <div class="field">
+            <label for="creadorTiktok">TikTok</label>
+            <input id="creadorTiktok" type="text" placeholder="usuario">
+          </div>
+        </div>
+        <label class="switch-row">
+          <input id="creadorActivo" type="checkbox" checked>
+          <span class="switch-ui"></span>
+          <span>Habilitado para salir al aire</span>
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="modalCreador">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar creador</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <audio id="audioMonitor" preload="none"></audio>
   <audio id="audioPreview" preload="none"></audio>
-
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/dj/dj.js" defer></script>
+  <script src="/dj/dj.js?v=2" defer></script>
 </body>
 </html>

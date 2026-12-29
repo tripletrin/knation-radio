@@ -95,7 +95,8 @@ app.get(["/dj", "/dj/"], (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Security-Policy",
     "default-src 'self'; img-src 'self' https://i.ytimg.com https://*.ytimg.com data: blob:; " +
-    "style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'");
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; " +
+    "script-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'");
   res.sendFile(path.join(PUBLICO, "dj", "index.html"));
 });
 

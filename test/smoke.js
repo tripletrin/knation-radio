@@ -76,7 +76,7 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
     // 1. Portal DJ estático
     const rHtml = await reqJson(baseUrl, "GET", "/dj");
     assert.strictEqual(rHtml.status, 200, "/dj debe responder 200");
-    assert.ok(rHtml.text.includes("Portal DJ"), "/dj debe renderizar el portal");
+    assert.ok(rHtml.text.includes("Estudio DJ"), "/dj debe renderizar el portal");
 
     const rCss = await reqJson(baseUrl, "GET", "/dj/dj.css");
     assert.strictEqual(rCss.status, 200);
@@ -280,13 +280,15 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
     assert.strictEqual(rLogout.status, 200);
 
     console.log("Todo OK: Portal DJ, Auth, Calendario, Locuciones, Creadores y Discord Interactions verificados.");
-  } finally {
     server.close();
     fs.rmSync(TMP_DATA, { recursive: true, force: true });
     process.exit(0);
+  } catch (err) {
+    server.close();
+    fs.rmSync(TMP_DATA, { recursive: true, force: true });
+    throw err;
   }
 })().catch((err) => {
   console.error("FALLÓ SMOKE TEST:", err);
-  fs.rmSync(TMP_DATA, { recursive: true, force: true });
   process.exit(1);
 });
