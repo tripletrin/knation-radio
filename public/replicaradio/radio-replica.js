@@ -1,10 +1,9 @@
 "use strict";
-/* ═══════════════ K-Nation Radio 24/7 (/replicaradio) ═══════════════
- * - <audio> nativo sobre stream HTTP continuo (audio/mpeg 128 kbps) -> pantalla apagada y 2° plano en Android/iOS
+/* ═══════════════ K-Nation Radio 24/7 (Widget Tiendanube .tpl) ═══════════════
+ * - <audio> nativo sobre stream HTTP continuo (audio/mpeg 96 kbps CBR) -> pantalla apagada y 2° plano en Android/iOS
  * - Media Session API (pantalla de bloqueo con título, artista, portada y play/pause)
- * - SSE en tiempo real (chat, pedidos, cola, nowPlaying, watchdog)
- * - Consola DJ (?dj=1) con prioridades, playlists, skip limpio y prueba de alerta Discord
- * - Prototipo PJAX exclusivo de /replicaradio (navegación parcial sin cortar el audio ni el SSE)
+ * - Lazy SSE: 0 conexiones abiertas mientras el cliente solo compra en la tienda; conecta SSE recién al dar Play o abrir Chat
+ * - Sin parámetros ?dj=1 ni ?stream=, y sin PJAX en www.knation.com.ar para preservar variantes, envíos y píxeles de Tiendanube
  */
 (function () {
   if (window.__KN_REPLICA_RADIO__) return;
@@ -13,7 +12,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   const css = `
-    .kn-rr-head-wrap *, .kn-rr-drawer *, .kn-rr-dj * { box-sizing: border-box; }
+    .kn-rr-head-wrap *, .kn-rr-drawer * { box-sizing: border-box; }
 
     /* ── 1. Header Desktop: distribución simétrica ── */
     @media (min-width: 768px) {
@@ -137,10 +136,9 @@
       .kn-rr-head-wrap { grid-column: 1 / -1 !important; width: 100%; padding: 8px 2px 2px; }
       .kn-rr-mini { min-width: 0; width: 100%; padding: 7px 10px; }
       .kn-rr-badge { flex: 1; min-width: 0; width: auto; max-width: none; margin-left: 0; }
-      .kn-rr-demo-pill { display: none !important; }
     }
 
-    /* ── 3. Panel Desplegable Completo (Estilo Modelo 2 Editorial) ── */
+    /* ── 3. Panel Desplegable Completo ── */
     .kn-rr-drawer {
       max-height: 0; opacity: 0; overflow: hidden;
       transition: max-height .32s ease, opacity .24s ease, padding .28s ease;
@@ -216,22 +214,16 @@
     .kn-rr-vol { display: inline-flex; align-items: center; gap: 6px; color: #b8256f; }
     .kn-rr-vol svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
     .kn-rr-vol input { width: 90px; accent-color: #d63384; cursor: pointer; }
-    .kn-rr-actions { display: flex; gap: 6px; }
-    .kn-rr-btn {
-      border: 1px solid #e6a3c0; background: #fff5f9; color: #b8256f;
-      font-size: 11.5px; font-weight: 700; padding: 5px 11px; border-radius: 999px;
-      cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s;
-    }
-    .kn-rr-btn:hover { background: #ffe3ee; border-color: #d63384; }
 
     .kn-rr-sched {
       background: rgba(255, 255, 255, 0.88); border: 1px solid #f4c6d9;
       border-radius: 14px; padding: 10px 34px 10px 13px;
     }
     .kn-rr-sched-t { font-size: 10.5px; font-weight: 800; letter-spacing: 0.05em; color: #2b7bb9; text-transform: uppercase; margin-bottom: 6px; }
-    .kn-rr-sched-item { font-size: 12px; color: #374151; padding: 4px 0; border-top: 1px dashed #f3d1e0; display: flex; gap: 6px; }
+    .kn-rr-sched-item { font-size: 12px; color: #374151; padding: 4px 0; border-top: 1px dashed #f3d1e0; display: flex; align-items: center; gap: 6px; min-width: 0; }
     .kn-rr-sched-item:first-of-type { border-top: 0; padding-top: 0; }
     .kn-rr-sched-item b { color: #b8256f; font-variant-numeric: tabular-nums; }
+    .kn-rr-sched-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     @media (max-width: 960px) {
       .kn-rr-card { grid-template-columns: 1fr 1fr; }
@@ -245,20 +237,17 @@
       .kn-rr-player { padding: 10px 11px; }
       .kn-rr-play-lg { width: 42px; height: 42px; }
       .kn-rr-eq, .kn-rr-vol, .kn-rr-ctrl { display: none; }
-      .kn-rr-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-      .kn-rr-btn { text-align: center; padding: 7px 8px; font-size: 12px; }
       .kn-rr-sched { padding: 9px 11px; }
       .kn-rr-panel-hdr { padding: 8px 10px; gap: 8px; }
-      .kn-rr-ptabs { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-      .kn-rr-ptab { text-align: center; padding: 6px 8px; }
+      .kn-rr-ptabs { width: 100%; display: flex; gap: 6px; }
+      .kn-rr-ptab { text-align: center; padding: 6px 10px; }
       .kn-rr-nick-bar { flex: 1; font-size: 11.5px; }
       .kn-rr-chat-msgs { height: 175px; }
       .kn-rr-chat-form { padding: 8px 10px; }
       .kn-rr-inp { font-size: 16px; }
-      .kn-rr-dj { left: 8px; right: 8px; bottom: 8px; width: auto; }
     }
 
-    /* ── 4. Panel interactivo inferior: Chat en vivo + Pedí tu tema (única barra sin botones duplicados) ── */
+    /* ── 4. Panel interactivo inferior: Chat en vivo ── */
     .kn-rr-panel {
       grid-column: 1 / -1; margin-top: 2px; background: #ffffff;
       border: 1.5px solid #f4c6d9; border-radius: 15px; overflow: hidden; display: block;
@@ -270,8 +259,6 @@
     .kn-rr-panel.open .kn-rr-panel-hdr { border-bottom-color: #f4c6d9; }
     .kn-rr-panel:not(.open) .kn-rr-panel-body { display: none; }
     .kn-rr-panel:not(.open) #kn-rr-panel-close { display: none; }
-    .kn-rr-sched-item { display: flex; align-items: center; gap: 6px; min-width: 0; }
-    .kn-rr-sched-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .kn-rr-ptabs { display: inline-flex; gap: 6px; }
     .kn-rr-ptab {
       border: 1px solid #e6a3c0; background: #ffffff; color: #a61e5c;
@@ -293,90 +280,25 @@
     .kn-rr-msg { font-size: 12.5px; line-height: 1.38; color: #1f2937; word-break: break-word; }
     .kn-rr-msg-h { font-size: 10.5px; color: #9ca3af; margin-right: 5px; font-variant-numeric: tabular-nums; }
     .kn-rr-msg-a { font-weight: 800; margin-right: 5px; }
-    .kn-rr-msg.pedido { background: #fff5f9; border: 1px solid #f4c6d9; border-radius: 9px; padding: 5px 9px; color: #831843; }
     .kn-rr-msg.sistema { color: #2b7bb9; font-weight: 600; background: #f0f7fc; border-radius: 9px; padding: 5px 9px; }
+    .kn-rr-chat-err {
+      display: none; font-size: 11.5px; font-weight: 650; color: #dc2626;
+      background: #fef2f2; border-top: 1px solid #fecaca; padding: 5px 12px;
+    }
+    .kn-rr-chat-err.vis { display: block; }
     .kn-rr-chat-form { display: flex; gap: 8px; padding: 9px 12px; border-top: 1px solid #f4c6d9; background: #fffafc; }
     .kn-rr-inp { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: 1.5px solid #e5e7eb; border-radius: 999px; font-size: 13px; outline: none; background: #ffffff; }
     .kn-rr-inp:focus { border-color: #d63384; }
+    .kn-rr-inp:disabled { background: #f3f4f6; color: #6b7280; cursor: not-allowed; }
     .kn-rr-send { height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: #d63384; color: #ffffff; font-size: 12.5px; font-weight: 750; cursor: pointer; flex: none; }
     .kn-rr-send:hover { background: #b8256f; }
     .kn-rr-send:disabled { opacity: 0.55; cursor: not-allowed; }
 
-    .kn-rr-req-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 14px; padding: 12px; }
-    .kn-rr-req-form { display: flex; flex-direction: column; gap: 8px; }
-    .kn-rr-req-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .kn-rr-req-list { border-left: 1px solid #f4c6d9; padding-left: 14px; max-height: 180px; overflow-y: auto; }
-    .kn-rr-req-list-t { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: #2b7bb9; margin-bottom: 7px; }
-    .kn-rr-req-it { font-size: 12px; padding: 6px 0; border-top: 1px dashed #f3d1e0; color: #374151; }
-    .kn-rr-req-it:first-of-type { border-top: 0; padding-top: 0; }
-    .kn-rr-req-it b { color: #b8256f; }
-    .kn-rr-feedback { font-size: 12px; font-weight: 650; min-height: 16px; }
-    .kn-rr-feedback.ok { color: #059669; }
-    .kn-rr-feedback.err { color: #dc2626; }
-    @media (max-width: 767px) {
-      .kn-rr-req-grid, .kn-rr-req-row { grid-template-columns: 1fr; }
-      .kn-rr-req-list { border-left: 0; border-top: 1px solid #f4c6d9; padding-left: 0; padding-top: 10px; }
-    }
-
-    /* ── 5. Aviso de réplica + Consola DJ (?dj=1) + Barra PJAX ── */
-    .kn-rr-demo-pill {
-      position: fixed; left: 12px; bottom: 12px; z-index: 9999;
-      background: rgba(17, 24, 39, 0.86); color: #fff; font-size: 11.5px; font-weight: 600;
-      padding: 6px 11px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px;
-      box-shadow: 0 6px 18px rgba(0,0,0,0.22);
-    }
-    .kn-rr-demo-pill button { border: 0; background: none; color: rgba(255,255,255,0.75); cursor: pointer; font-size: 12px; padding: 0; }
     .kn-rr-pjax-bar {
       position: fixed; top: 0; left: 0; height: 3px; width: 0; background: #f95888;
       z-index: 10001; transition: width .25s ease, opacity .2s ease; opacity: 0;
     }
     .kn-rr-pjax-bar.cargando { width: 78%; opacity: 1; }
-
-    .kn-rr-dj {
-      position: fixed; left: 14px; bottom: 14px; z-index: 10000;
-      width: min(370px, calc(100vw - 28px)); background: #ffffff;
-      border: 2px solid #d63384; border-radius: 18px;
-      box-shadow: 0 14px 36px rgba(17, 24, 39, 0.28); font-family: inherit; overflow: hidden;
-    }
-    .kn-rr-dj-hdr {
-      background: linear-gradient(135deg, #2b7bb9 0%, #d63384 100%); color: #fff;
-      padding: 9px 12px; display: flex; align-items: center; justify-content: space-between;
-      font-size: 12px; font-weight: 800; letter-spacing: 0.03em; gap: 6px;
-    }
-    .kn-rr-dj-hdr button {
-      border: 1px solid rgba(255,255,255,0.4); background: rgba(255,255,255,0.16); color: #fff;
-      border-radius: 99px; font-size: 10.5px; font-weight: 700; padding: 2px 8px; cursor: pointer;
-    }
-    .kn-rr-dj-body { padding: 11px 12px; display: flex; flex-direction: column; gap: 7px; }
-    .kn-rr-dj.min .kn-rr-dj-body { display: none; }
-    .kn-rr-dj-lbl { font-size: 11px; font-weight: 750; color: #4b5563; margin-bottom: -3px; }
-    .kn-rr-dj-btns { display: flex; gap: 6px; margin-top: 2px; }
-    .kn-rr-dj-btns .kn-rr-send { flex: 1; }
-    .kn-rr-dj-pause {
-      height: 36px; padding: 0 10px; border-radius: 999px;
-      border: 1.5px solid #e6a3c0; background: #fff5f9; color: #b8256f;
-      font-size: 12px; font-weight: 750; cursor: pointer; white-space: nowrap;
-    }
-    .kn-rr-dj-pause:hover { background: #ffe0ee; }
-    .kn-rr-dj-stats {
-      font-size: 11px; color: #4b5563; background: #f8fafc; border: 1px solid #e2e8f0;
-      border-radius: 9px; padding: 6px 9px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-    }
-    .kn-rr-dj-cola { border-top: 1px solid #f4c6d9; padding-top: 8px; margin-top: 2px; }
-    .kn-rr-dj-cola-hdr { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 800; color: #2b7bb9; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 5px; }
-    .kn-rr-dj-cola-list { max-height: 118px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-    .kn-rr-dj-cola-it {
-      display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      font-size: 12px; color: #374151; background: #fff8fb; border: 1px solid #f7d6e5;
-      border-radius: 8px; padding: 4px 8px;
-    }
-    .kn-rr-dj-cola-it.buf { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
-    .kn-rr-dj-cola-it span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-    .kn-rr-dj-cola-acts { display: inline-flex; align-items: center; gap: 2px; flex: none; }
-    .kn-rr-dj-cola-it button { border: 0; background: none; color: #6b7280; font-weight: 800; cursor: pointer; padding: 1px 4px; border-radius: 4px; flex: none; font-size: 12px; line-height: 1; }
-    .kn-rr-dj-cola-it button:hover:not(:disabled) { color: #d63384; background: #fce7f3; }
-    .kn-rr-dj-cola-it button[data-quitar-cola]:hover { color: #dc2626; background: #fee2e2; }
-    .kn-rr-dj-cola-it button:disabled { opacity: 0.28; cursor: default; }
   `;
 
   function formatearTiempo(seg) {
@@ -395,12 +317,13 @@
     stEl.textContent = css;
     document.head.appendChild(stEl);
 
-    const rrOrigin = window.__KN_RR_ORIGIN__ || window.location.origin;
+    const rrOrigin = String(window.__KN_RR_ORIGIN__ || window.location.origin).replace(/\/+$/, "");
     const logoRadioUrl = `${rrOrigin}/replicaradio/logo-knation-radio.webp`;
-    const params = new URLSearchParams(window.location.search);
-    const esDj = params.get("dj") === "1";
-    const streamCustom = params.get("stream") || "";
-    const streamAudioUrl = streamCustom || `${rrOrigin}/api/public/replicaradio/audio`;
+    // URL de audio fija al origen oficial de la radio (sin override por ?stream=)
+    const streamAudioUrl = `${rrOrigin}/api/public/replicaradio/audio`;
+    const modoTienda = /(^|\.)knation\.com\.ar$/i.test(window.location.hostname);
+    // En knation.com.ar NUNCA interceptamos el DOM ni descartamos <script> de Tiendanube (variantes, envío, píxeles)
+    const pjaxDemoHabilitado = !modoTienda && window.__KN_RR_PJAX_DEMO__ === true;
 
     // Preferencias persistidas
     const KEY_NICK = "kn_radio_apodo_v1";
@@ -446,7 +369,7 @@
     if (utilities) headRow.insertBefore(headWrap, utilities);
     else headRow.appendChild(headWrap);
 
-    // 2. Panel desplegable completo (fuera del área PJAX, sobrevive a la navegación!)
+    // 2. Panel desplegable completo
     const drawer = document.createElement("div");
     drawer.id = "kn-rr-drawer";
     drawer.className = `kn-rr-drawer${abiertoInicial ? " open" : ""}`;
@@ -502,13 +425,14 @@
             </div>
 
             <div class="kn-rr-panel-body">
-            <div class="kn-rr-chat-body" id="kn-rr-tab-chat">
-              <div class="kn-rr-chat-msgs" id="kn-rr-chat-msgs"></div>
-              <form class="kn-rr-chat-form" id="kn-rr-chat-form">
-                <input type="text" class="kn-rr-inp" id="kn-rr-chat-inp" maxlength="220" placeholder="Escribí un mensaje para la radio…" autocomplete="off">
-                <button type="submit" class="kn-rr-send" id="kn-rr-chat-send">Enviar</button>
-              </form>
-            </div>
+              <div class="kn-rr-chat-body" id="kn-rr-tab-chat">
+                <div class="kn-rr-chat-msgs" id="kn-rr-chat-msgs"></div>
+                <div class="kn-rr-chat-err" id="kn-rr-chat-err" role="alert"></div>
+                <form class="kn-rr-chat-form" id="kn-rr-chat-form">
+                  <input type="text" class="kn-rr-inp" id="kn-rr-chat-inp" maxlength="220" placeholder="Escribí un mensaje para la radio…" autocomplete="off">
+                  <button type="submit" class="kn-rr-send" id="kn-rr-chat-send">Enviar</button>
+                </form>
+              </div>
             </div>
           </div>
         </div>
@@ -516,34 +440,7 @@
     `;
     header.insertAdjacentElement("afterend", drawer);
 
-    // 3. Barra de progreso PJAX y aviso de entorno de prueba
-    const pjaxBar = document.createElement("div");
-    pjaxBar.className = "kn-rr-pjax-bar";
-    document.body.appendChild(pjaxBar);
-
-    const demoPill = document.createElement("div");
-    demoPill.className = "kn-rr-demo-pill";
-    demoPill.innerHTML = '<span>📻 Réplica 24/7 · Stream MP3 + PJAX activo</span><button type="button" title="Ocultar aviso">✕</button>';
-    demoPill.querySelector("button").addEventListener("click", () => demoPill.remove());
-    document.body.appendChild(demoPill);
-
-    // 4. Envolver el contenido principal (entre drawer y footer) para navegación PJAX sin cortar el audio
-    const pjaxMain = document.createElement("div");
-    pjaxMain.id = "kn-rr-pjax-main";
-    const footerEl = document.querySelector("footer, .js-footer");
-    let cursor = drawer.nextSibling;
-    const nodosMover = [];
-    while (cursor && cursor !== footerEl) {
-      const sig = cursor.nextSibling;
-      if (cursor.nodeType === 1 && !cursor.classList.contains("kn-rr-demo-pill") && !cursor.classList.contains("kn-rr-pjax-bar") && cursor.tagName !== "SCRIPT") {
-        nodosMover.push(cursor);
-      }
-      cursor = sig;
-    }
-    drawer.insertAdjacentElement("afterend", pjaxMain);
-    for (const n of nodosMover) pjaxMain.appendChild(n);
-
-    // ── 5. Motor <audio> nativo en DOM (sin crossOrigin para evitar muteo WebKit/Blink en Android/iOS) + Media Session API ──
+    // ── 3. Motor <audio> nativo en DOM + Media Session API ──
     const audioEl = document.createElement("audio");
     audioEl.id = "kn-rr-audio-el";
     audioEl.preload = "none";
@@ -565,6 +462,13 @@
     const songEl = document.getElementById("kn-rr-song");
     const nowLblEl = document.getElementById("kn-rr-now-lbl");
     const coverImgEl = document.getElementById("kn-rr-cover-img");
+    const panelEl = document.getElementById("kn-rr-panel");
+    const tabChat = document.getElementById("kn-rr-tab-chat");
+    const msgsEl = document.getElementById("kn-rr-chat-msgs");
+    const nickBar = document.getElementById("kn-rr-nick-bar");
+    const chatInp = document.getElementById("kn-rr-chat-inp");
+    const chatSend = document.getElementById("kn-rr-chat-send");
+    const chatErrEl = document.getElementById("kn-rr-chat-err");
 
     let reproduciendo = false;
     let audioSonandoReal = false;
@@ -573,6 +477,11 @@
     let timerWatchdogAudio = null;
     let ultimoCurrentTime = 0;
     let ultimoAvanceTs = 0;
+    let sseActual = null;
+    let ultimoFetchEstadoTs = 0;
+    let chatPausadoActual = false;
+    let chatErrTimer = null;
+
     let aireActual = {
       programa: "K-Nation Radio 24/7",
       titulo: "K-Nation Radio · En vivo",
@@ -582,11 +491,31 @@
       origen: "respaldo",
       inicioTs: Date.now(),
       desfaseMs: 0,
-      botActivo: true,
-      cola: [],
-      motor: {},
-      watchdog: {}
+      proximas: []
     };
+
+    function mostrarErrorChat(msg) {
+      clearTimeout(chatErrTimer);
+      if (!msg) {
+        chatErrEl.textContent = "";
+        chatErrEl.classList.remove("vis");
+        return;
+      }
+      chatErrEl.textContent = msg;
+      chatErrEl.classList.add("vis");
+      chatErrTimer = setTimeout(() => {
+        chatErrEl.classList.remove("vis");
+      }, 4500);
+    }
+
+    function aplicarEstadoChat(pausado) {
+      chatPausadoActual = Boolean(pausado);
+      chatInp.disabled = chatPausadoActual;
+      chatSend.disabled = chatPausadoActual;
+      chatInp.placeholder = chatPausadoActual
+        ? "El chat está pausado temporalmente por el DJ."
+        : "Escribí un mensaje para la radio…";
+    }
 
     function segundosAlAire() {
       const ahoraSrv = Date.now() + (aireActual.desfaseMs || 0);
@@ -611,13 +540,12 @@
     function actualizarMediaSession() {
       if (!("mediaSession" in navigator)) return;
       try {
-        const art = logoRadioUrl;
         navigator.mediaSession.metadata = new window.MediaMetadata({
           title: aireActual.cancion || aireActual.titulo || "K-Nation Radio",
           artist: aireActual.artista || "K-Nation Radio",
           album: aireActual.programa || "K-Nation Radio 24/7",
           artwork: [
-            { src: art, sizes: "512x512" },
+            { src: logoRadioUrl, sizes: "512x512" },
             { src: logoRadioUrl, sizes: "406x420", type: "image/webp" }
           ]
         });
@@ -647,10 +575,7 @@
       audioSonandoReal = false;
       ultimoCurrentTime = 0;
       ultimoAvanceTs = Date.now();
-      const sep = streamAudioUrl.includes("?") ? "&" : "?";
-      try {
-        audioEl.pause();
-      } catch {}
+      try { audioEl.pause(); } catch {}
       audioEl.muted = false;
       const vActual = Number(volInp.value);
       const vSeguro = (!Number.isNaN(vActual) && vActual > 0) ? vActual : 80;
@@ -659,16 +584,16 @@
         try { localStorage.setItem(KEY_VOL, "80"); } catch {}
       }
       try { audioEl.volume = vSeguro / 100; } catch { /* iOS */ }
-      audioEl.src = `${streamAudioUrl}${sep}live=${Date.now()}`;
+      audioEl.src = `${streamAudioUrl}?live=${Date.now()}`;
       try { audioEl.load(); } catch {}
       const p = audioEl.play();
       if (p && typeof p.catch === "function") {
         p.catch((err) => {
-          // Si fue bloqueo de gesto o red momentánea, reintentamos o avisamos
           if (err && err.name === "NotAllowedError") {
             reproduciendo = false;
             nowLblEl.textContent = "Tocá ▶ para activar audio";
             actualizarPlayUI();
+            sincronizarSse();
             return;
           }
           if (reproduciendo) programarReconexion();
@@ -715,6 +640,7 @@
     function iniciarAudio() {
       reproduciendo = true;
       nowLblEl.textContent = "Conectando…";
+      sincronizarSse();
       conectarStreamFresco();
       if (!timerReloj) {
         timerReloj = setInterval(() => {
@@ -722,7 +648,6 @@
         }, 1000);
       }
       if (!timerWatchdogAudio) {
-        // Watchdog de audio móvil: si pasan >8s sin que avance currentTime (ej. cambio WiFi/4G o stream congelado), reconecta solo
         timerWatchdogAudio = setInterval(() => {
           if (!reproduciendo || reconectTimer) return;
           if (audioEl.currentTime > ultimoCurrentTime) {
@@ -752,9 +677,10 @@
       } catch {}
       nowLblEl.textContent = "Ahora sonando";
       actualizarPlayUI();
+      sincronizarSse();
     }
 
-    // ── 6. Estado al aire + SSE en tiempo real ──
+    // ── 4. Estado al aire + Lazy SSE (0 sockets abiertos para visitantes que solo compran) ──
     const etiquetasOrigen = {
       live: "EN VIVO",
       dj: "DJ en vivo",
@@ -762,47 +688,40 @@
       locucion: "K-Nation Radio",
       respaldo: "Rotación 24/7"
     };
-    let pintarColaDj = null;
-    let pintarStatsDj = null;
 
     function aplicarEstadoAire(nuevo) {
       if (!nuevo) return;
       const desfaseMs = nuevo.servidorTs ? (nuevo.servidorTs - Date.now()) : 0;
       aireActual = { ...aireActual, ...nuevo, desfaseMs };
+      if (nuevo.chatPausado !== undefined) aplicarEstadoChat(nuevo.chatPausado);
 
       actualizarPillCancion(aireActual.titulo);
       progFullEl.textContent = aireActual.programa || "K-Nation Radio 24/7";
       songEl.textContent = aireActual.titulo || "K-Nation Radio · En vivo";
       originTagEl.textContent = etiquetasOrigen[aireActual.origen] || "24/7";
       coverImgEl.src = logoRadioUrl;
+
       const nextListEl = document.getElementById("kn-rr-next-list");
       if (nextListEl) {
         const proximas = [];
         const agregar = (item) => {
-          if (!item || !item.titulo || item.origen === "locucion") return;
-          if (proximas.length < 3 && !proximas.includes(item.titulo)) proximas.push(item.titulo);
+          if (!item) return;
+          const tit = typeof item === "string" ? item : item.titulo;
+          const ori = typeof item === "object" ? item.origen : "";
+          if (!tit || ori === "locucion") return;
+          if (proximas.length < 3 && !proximas.includes(tit)) proximas.push(tit);
         };
-        const pre = aireActual.motor && aireActual.motor.proximaPrecargada;
-        agregar(pre);
+        if (Array.isArray(aireActual.proximas)) aireActual.proximas.forEach(agregar);
         if (Array.isArray(aireActual.cola)) aireActual.cola.forEach(agregar);
         if (Array.isArray(aireActual.proximasProgramadas)) aireActual.proximasProgramadas.forEach(agregar);
         nextListEl.innerHTML = proximas.length
           ? proximas.map((t, i) => `<div class="kn-rr-sched-item" title="${esc(t)}"><b>${i + 1}.</b> <span>${esc(t)}</span></div>`).join("")
           : '<div class="kn-rr-sched-item"><b>♪</b> <span>K-Pop 24/7 en vivo</span></div>';
       }
-
-      const djProg = document.getElementById("kn-rr-dj-prog");
-      if (djProg && document.activeElement !== djProg) djProg.value = aireActual.programa || "";
-      if (typeof pintarColaDj === "function") pintarColaDj();
-      if (typeof pintarStatsDj === "function") pintarStatsDj();
       actualizarMediaSession();
     }
 
-    // ── 7. Chat en vivo + Apodo editable ──
-    const panelEl = document.getElementById("kn-rr-panel");
-    const tabChat = document.getElementById("kn-rr-tab-chat");
-    const msgsEl = document.getElementById("kn-rr-chat-msgs");
-    const nickBar = document.getElementById("kn-rr-nick-bar");
+    // ── 5. Chat en vivo + Apodo editable ──
     const mensajesMem = [];
     let conectadosTxt = "● 1 en vivo";
     let tabActual = "";
@@ -851,52 +770,126 @@
       if (el) el.textContent = conectadosTxt;
     }
 
+    async function cargarEstadoLigero() {
+      const ahora = Date.now();
+      if (ahora - ultimoFetchEstadoTs < 3000) return;
+      ultimoFetchEstadoTs = ahora;
+      try {
+        const r = await fetch(`${rrOrigin}/api/public/replicaradio/estado`, { credentials: "omit" });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (Array.isArray(d.mensajes)) {
+          mensajesMem.length = 0;
+          mensajesMem.push(...d.mensajes);
+          pintarMensajes();
+        }
+        if (d.conectados !== undefined) actualizarConectados(d.conectados);
+        if (d.chatPausado !== undefined) aplicarEstadoChat(d.chatPausado);
+        if (d.alAire) aplicarEstadoAire(d.alAire);
+      } catch { /* fallo de red silencioso para no afectar la tienda */ }
+    }
+
+    function necesitaSseActivo() {
+      const chatVisible = drawer.classList.contains("open") && panelEl.classList.contains("open");
+      return Boolean(reproduciendo || chatVisible);
+    }
+
+    function cerrarSse() {
+      if (!sseActual) return;
+      try { sseActual.close(); } catch {}
+      sseActual = null;
+    }
+
+    function abrirSse() {
+      if (sseActual || !("EventSource" in window)) return;
+      const es = new EventSource(`${rrOrigin}/api/public/replicaradio/stream`);
+      sseActual = es;
+      es.addEventListener("init", (ev) => {
+        try {
+          const d = JSON.parse(ev.data || "{}");
+          mensajesMem.length = 0;
+          if (Array.isArray(d.mensajes)) mensajesMem.push(...d.mensajes);
+          pintarMensajes();
+          actualizarConectados(d.conectados);
+          if (d.chatPausado !== undefined) aplicarEstadoChat(d.chatPausado);
+          if (d.alAire) aplicarEstadoAire(d.alAire);
+        } catch {}
+      });
+      es.addEventListener("aire", (ev) => {
+        try { aplicarEstadoAire(JSON.parse(ev.data || "{}")); } catch {}
+      });
+      es.addEventListener("chat", (ev) => {
+        try {
+          const m = JSON.parse(ev.data || "{}");
+          if (m && m.id && !mensajesMem.some((x) => x.id === m.id)) {
+            mensajesMem.push(m);
+            if (mensajesMem.length > 60) mensajesMem.shift();
+            pintarMensajes();
+          }
+        } catch {}
+      });
+      es.addEventListener("chat_borrado", (ev) => {
+        try {
+          const d = JSON.parse(ev.data || "{}");
+          const idx = mensajesMem.findIndex((x) => x.id === Number(d.id));
+          if (idx !== -1) {
+            mensajesMem.splice(idx, 1);
+            pintarMensajes();
+          }
+        } catch {}
+      });
+      es.addEventListener("chat_limpio", (ev) => {
+        try {
+          const d = JSON.parse(ev.data || "{}");
+          mensajesMem.length = 0;
+          if (Array.isArray(d.mensajes)) mensajesMem.push(...d.mensajes);
+          pintarMensajes();
+        } catch {}
+      });
+      es.addEventListener("chat_estado", (ev) => {
+        try {
+          const d = JSON.parse(ev.data || "{}");
+          aplicarEstadoChat(d.chatPausado);
+        } catch {}
+      });
+      es.addEventListener("online", (ev) => {
+        try { actualizarConectados(JSON.parse(ev.data || "{}").conectados); } catch {}
+      });
+    }
+
+    function sincronizarSse() {
+      if (necesitaSseActivo()) abrirSse();
+      else cerrarSse();
+    }
+
+    // Al entrar a la tienda: 0 conexiones SSE abiertas, solo 1 lectura JSON liviana cacheada
+    cargarEstadoLigero();
+
     function abrirPanel(tab, permitirToggle = false) {
       if (permitirToggle && panelEl.classList.contains("open") && tabActual === tab) {
         panelEl.classList.remove("open");
         tabActual = "";
         panelEl.querySelectorAll("[data-rr-tab]").forEach((b) => b.classList.remove("act"));
+        sincronizarSse();
         return;
       }
       tabActual = tab;
       panelEl.classList.add("open");
       tabChat.style.display = "flex";
       panelEl.querySelectorAll("[data-rr-tab]").forEach((b) => b.classList.toggle("act", b.dataset.rrTab === tab));
+      sincronizarSse();
       setTimeout(() => { msgsEl.scrollTop = msgsEl.scrollHeight; }, 40);
     }
 
-    // Conexión SSE con reconexión resiliente
-    function iniciarSse() {
-      if (!("EventSource" in window)) return;
-      const es = new EventSource(`${rrOrigin}/api/public/replicaradio/stream`);
-      es.addEventListener("init", (ev) => {
-        try {
-          const d = JSON.parse(ev.data || "{}");
-          mensajesMem.length = 0;
-          if (Array.isArray(d.mensajes)) mensajesMem.push(...d.mensajes);
-          pintarMensajes(); actualizarConectados(d.conectados);
-          if (d.alAire) aplicarEstadoAire(d.alAire);
-        } catch {}
-      });
-      es.addEventListener("aire", (ev) => { try { aplicarEstadoAire(JSON.parse(ev.data || "{}")); } catch {} });
-      es.addEventListener("chat", (ev) => {
-        try {
-          const m = JSON.parse(ev.data || "{}");
-          if (m && m.id && !mensajesMem.some((x) => x.id === m.id)) {
-            mensajesMem.push(m); if (mensajesMem.length > 60) mensajesMem.shift(); pintarMensajes();
-          }
-        } catch {}
-      });
-      es.addEventListener("online", (ev) => { try { actualizarConectados(JSON.parse(ev.data || "{}").conectados); } catch {} });
-    }
-    iniciarSse();
-
-    // ── 8. Delegación de eventos en document (resiliente a PJAX) ──
     function setAbierto(abrir) {
       drawer.classList.toggle("open", abrir);
       expandBtn.setAttribute("aria-expanded", abrir ? "true" : "false");
       try { sessionStorage.setItem(KEY_OPEN, abrir ? "1" : "0"); } catch {}
+      if (abrir && !sseActual) cargarEstadoLigero();
+      sincronizarSse();
     }
+
+    let navegarPjax = null;
 
     document.addEventListener("click", (ev) => {
       if (ev.target.closest("[data-rr-toggle-play]")) {
@@ -909,407 +902,112 @@
         panelEl.classList.remove("open");
         tabActual = "";
         panelEl.querySelectorAll("[data-rr-tab]").forEach((b) => b.classList.remove("act"));
+        sincronizarSse();
         return;
       }
       const tabBtn = ev.target.closest("[data-rr-tab]");
       if (tabBtn) { abrirPanel(tabBtn.dataset.rrTab, true); return; }
 
-      // Prototipo PJAX exclusivo de /replicaradio: intercepta links de categorías/productos sin recargar el <audio>
-      const link = ev.target.closest("a[href]");
-      if (link && !ev.defaultPrevented && ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && link.target !== "_blank" && !link.hasAttribute("download") && !link.closest(".kn-rr-drawer, .kn-rr-dj")) {
-        const href = link.getAttribute("href") || "";
-        if (!href || href.startsWith("#") || href.startsWith("mailto:") || href.startsWith("tel:") || href.startsWith("javascript:") || href.startsWith("https://wa.me") || href.startsWith("whatsapp:")) return;
-        let urlObj;
-        try { urlObj = new URL(link.href); } catch { return; }
-        const esTienda = /(^|\.)knation\.com\.ar$/i.test(urlObj.hostname);
-        const esCheckoutOAuth = /^\/(checkout|account|cart|comprar|ingresar)/i.test(urlObj.pathname);
-        if (esTienda && !esCheckoutOAuth) {
-          ev.preventDefault();
-          navegarPjax(urlObj.pathname + urlObj.search);
+      if (pjaxDemoHabilitado && typeof navegarPjax === "function") {
+        const link = ev.target.closest("a[href]");
+        if (link && !ev.defaultPrevented && ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && link.target !== "_blank" && !link.hasAttribute("download") && !link.closest(".kn-rr-drawer")) {
+          const href = link.getAttribute("href") || "";
+          if (!href || href.startsWith("#") || href.startsWith("mailto:") || href.startsWith("tel:") || href.startsWith("javascript:") || href.startsWith("https://wa.me") || href.startsWith("whatsapp:")) return;
+          let urlObj;
+          try { urlObj = new URL(link.href); } catch { return; }
+          const esTienda = /(^|\.)knation\.com\.ar$/i.test(urlObj.hostname);
+          const esCheckoutOAuth = /^\/(checkout|account|cart|comprar|ingresar)/i.test(urlObj.pathname);
+          if (esTienda && !esCheckoutOAuth) {
+            ev.preventDefault();
+            navegarPjax(urlObj.pathname + urlObj.search);
+          }
         }
       }
     });
 
     volInp.addEventListener("input", () => {
       const v = Number(volInp.value) || 0;
-      audioEl.volume = v / 100;
+      try { audioEl.volume = v / 100; } catch {}
       try { localStorage.setItem(KEY_VOL, String(v)); } catch {}
     });
 
     document.getElementById("kn-rr-chat-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const inp = document.getElementById("kn-rr-chat-inp");
-      const btn = document.getElementById("kn-rr-chat-send");
-      const texto = inp.value.trim();
+      if (chatPausadoActual) return;
+      const texto = chatInp.value.trim();
       if (!texto) return;
-      btn.disabled = true;
+      mostrarErrorChat("");
+      chatSend.disabled = true;
       try {
         const r = await fetch(`${rrOrigin}/api/public/replicaradio/chat`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ apodo, texto })
         });
-        const j = await r.json();
-        if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo enviar.");
-        inp.value = "";
-      } catch (err) { alert(err.message); } finally { btn.disabled = false; inp.focus(); }
-    });
-
-    // ── 9. Navegación PJAX con historial real ──
-    // El botón Atrás/Adelante del celular vuelve a la página anterior (con su scroll exacto) sin cortar el audio.
-    // Funciona en la réplica (/replicaradio?pjax=...) y queda lista para knation.com.ar (rutas reales, mismo dominio).
-    const modoTienda = /(^|\.)knation\.com\.ar$/i.test(window.location.hostname);
-    try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch {}
-    const snapshotsPjax = new Map(); // key -> { nodos, title, scrollY } (nodos reales: conservan sliders y listeners)
-    const MAX_SNAPSHOTS = 15;
-    let seqNav = 0;
-    let seqKey = 0;
-    const nuevaKey = () => `k${Date.now().toString(36)}${(++seqKey).toString(36)}`;
-
-    function rutaDesdeUrl() {
-      const u = new URL(window.location.href);
-      if (modoTienda) return (u.pathname + u.search) || "/";
-      return u.searchParams.get("pjax") || "/";
-    }
-    function urlParaRuta(ruta) {
-      if (modoTienda) return new URL(ruta, window.location.origin).href;
-      const u = new URL(window.location.href);
-      if (!ruta || ruta === "/") u.searchParams.delete("pjax"); else u.searchParams.set("pjax", ruta);
-      // URL ABSOLUTA: con <base href="https://www.knation.com.ar/"> una ruta relativa se resolvía contra otro
-      // dominio y pushState tiraba SecurityError en silencio (por eso Atrás cerraba la página y cortaba el audio)
-      return u.href;
-    }
-
-    let keyActual = nuevaKey();
-    let contenidoKey = keyActual; // key cuyo contenido está realmente pintado en pjaxMain
-    const rutaInicial = rutaDesdeUrl();
-    try { history.replaceState({ knPjax: true, ruta: rutaInicial, key: keyActual }, "", window.location.href); } catch {}
-
-    function guardarSnapshotActual() {
-      if (!contenidoKey) return;
-      snapshotsPjax.delete(contenidoKey);
-      snapshotsPjax.set(contenidoKey, {
-        nodos: Array.from(pjaxMain.childNodes),
-        title: document.title,
-        scrollY: window.scrollY
-      });
-      while (snapshotsPjax.size > MAX_SNAPSHOTS) snapshotsPjax.delete(snapshotsPjax.keys().next().value);
-    }
-
-    function scrollA(y) {
-      const ir = () => window.scrollTo(0, Math.max(0, y || 0));
-      ir();
-      requestAnimationFrame(ir);
-      setTimeout(ir, 150); // por si las imágenes cambian el alto al terminar de pintar
-    }
-
-    function activarImagenesLazy(raiz) {
-      try {
-        if (window.lazySizes && window.lazySizes.loader) { window.lazySizes.loader.checkElems(); return; }
-      } catch {}
-      raiz.querySelectorAll("img[data-src]").forEach((img) => {
-        const src = img.getAttribute("src") || "";
-        if (!src || src.startsWith("data:")) img.src = img.dataset.src;
-        if (img.dataset.srcset && !img.getAttribute("srcset")) img.srcset = img.dataset.srcset;
-      });
-    }
-
-    function extraerContenido(html) {
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      const hDoc = doc.querySelector("header.js-head-main, header[data-store='head']");
-      const fDoc = doc.querySelector("footer, .js-footer");
-      const nodos = [];
-      let cur = hDoc ? hDoc.nextSibling : doc.body.firstChild;
-      while (cur && cur !== fDoc) {
-        const next = cur.nextSibling;
-        if (cur.nodeType === 1 && cur.tagName !== "SCRIPT") nodos.push(document.adoptNode(cur));
-        cur = next;
-      }
-      return { nodos, title: doc.title || "" };
-    }
-
-    let toastNavTimer = null;
-    function avisoNav(texto) {
-      let t = document.getElementById("kn-rr-toast-nav");
-      if (!t) {
-        t = document.createElement("div");
-        t.id = "kn-rr-toast-nav";
-        t.style.cssText = "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:10002;background:rgba(17,24,39,.92);color:#fff;font-size:12.5px;font-weight:600;padding:8px 14px;border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,.25);max-width:90vw;text-align:center";
-        document.body.appendChild(t);
-      }
-      t.textContent = texto;
-      t.style.display = "block";
-      clearTimeout(toastNavTimer);
-      toastNavTimer = setTimeout(() => { t.style.display = "none"; }, 3200);
-    }
-
-    async function cargarRuta(ruta, key, scrollY = 0) {
-      const miNav = ++seqNav;
-      pjaxBar.classList.add("cargando");
-      try {
-        const url = modoTienda ? ruta : `${rrOrigin}/api/public/replicaradio/pagina?ruta=${encodeURIComponent(ruta)}`;
-        const r = await fetch(url, { credentials: modoTienda ? "same-origin" : "omit" });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const html = await r.text();
-        if (miNav !== seqNav) return; // el usuario ya navegó a otra parte mientras cargaba
-        const { nodos, title } = extraerContenido(html);
-        pjaxMain.replaceChildren(...nodos);
-        contenidoKey = key;
-        if (title) document.title = title;
-        activarImagenesLazy(pjaxMain);
-        scrollA(scrollY);
-      } catch {
-        if (miNav !== seqNav) return;
-        if (modoTienda) { window.location.assign(ruta); return; } // en la tienda real: navegación normal como último recurso
-        avisoNav("No se pudo cargar esa sección. Probá de nuevo.");
-      } finally {
-        if (miNav === seqNav) pjaxBar.classList.remove("cargando");
-      }
-    }
-
-    function navegarPjax(ruta) {
-      guardarSnapshotActual();
-      keyActual = nuevaKey();
-      // pushState SINCRÓNICO dentro del toque del usuario: Chrome Android saltea al tocar Atrás
-      // las entradas de historial creadas sin gesto (por ejemplo, después de un fetch lento)
-      try {
-        history.pushState({ knPjax: true, ruta, key: keyActual }, "", urlParaRuta(ruta));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo enviar el mensaje.");
+        chatInp.value = "";
       } catch (err) {
-        console.warn("[K-Nation Radio] pushState falló:", err);
+        mostrarErrorChat(err.message);
+      } finally {
+        chatSend.disabled = chatPausadoActual;
+        if (!chatPausadoActual) chatInp.focus();
       }
-      cargarRuta(ruta, keyActual, 0);
-    }
-
-    window.addEventListener("popstate", (ev) => {
-      const st = ev.state;
-      guardarSnapshotActual();
-      const ruta = (st && st.knPjax && st.ruta) || rutaDesdeUrl();
-      keyActual = (st && st.knPjax && st.key) || nuevaKey();
-      if (!st || !st.knPjax) {
-        try { history.replaceState({ knPjax: true, ruta, key: keyActual }, "", window.location.href); } catch {}
-      }
-      const snap = snapshotsPjax.get(keyActual);
-      if (snap) {
-        // Vuelta instantánea: mismos nodos (sliders, imágenes ya cargadas) y mismo punto de scroll
-        ++seqNav;
-        pjaxBar.classList.remove("cargando");
-        pjaxMain.replaceChildren(...snap.nodos);
-        contenidoKey = keyActual;
-        if (snap.title) document.title = snap.title;
-        scrollA(snap.scrollY);
-        return;
-      }
-      cargarRuta(ruta, keyActual, 0);
     });
 
-    // Buscador de la tienda (formularios GET) también por PJAX para no cortar el audio
-    document.addEventListener("submit", (ev) => {
-      const form = ev.target;
-      if (!(form instanceof HTMLFormElement) || ev.defaultPrevented) return;
-      if (form.closest(".kn-rr-drawer, .kn-rr-dj, .kn-rr-head-wrap")) return;
-      if ((form.getAttribute("method") || "get").toLowerCase() !== "get") return;
-      let accion;
-      try { accion = new URL(form.action || window.location.href); } catch { return; }
-      if (!/(^|\.)knation\.com\.ar$/i.test(accion.hostname)) return;
-      if (/^\/(checkout|account|cart|comprar|ingresar)/i.test(accion.pathname)) return;
-      const params = new URLSearchParams(new FormData(form));
-      accion.search = params.toString();
-      ev.preventDefault();
-      navegarPjax(accion.pathname + accion.search);
-    });
-
-    // Si recargan la réplica estando en una sección (?pjax=...), la mostramos directamente
-    if (!modoTienda && rutaInicial !== "/") {
-      contenidoKey = null;
-      cargarRuta(rutaInicial, keyActual, 0);
-    }
-
-    // Si el navegador restaura la página desde bfcache (ej. volvió del checkout), retomamos la señal
+    // Si el navegador restaura la página desde bfcache, retomamos la señal si estaba encendida
     window.addEventListener("pageshow", (ev) => {
       if (ev.persisted && reproduciendo && audioEl.paused) conectarStreamFresco();
     });
 
-    // ── 10. Consola DJ flotante (solo si ?dj=1) ──
-    if (esDj) {
-      demoPill.remove();
-      const djBox = document.createElement("div");
-      djBox.className = "kn-rr-dj";
-      djBox.id = "kn-rr-dj";
-      djBox.innerHTML = `
-        <div class="kn-rr-dj-hdr">
-          <span>🎧 CONSOLA DJ 24/7</span>
-          <div style="display:flex;gap:4px">
-            <button type="button" id="kn-rr-dj-bot">🤖 Bot: ON</button>
-            <button type="button" id="kn-rr-dj-wd" title="Enviar alerta de prueba a Discord">🧪 Discord</button>
-            <button type="button" id="kn-rr-dj-min">Min</button>
-          </div>
-        </div>
-        <form class="kn-rr-dj-body" id="kn-rr-dj-form">
-          <div class="kn-rr-dj-stats" id="kn-rr-dj-stats">Cargando estado del motor…</div>
-          <label class="kn-rr-dj-lbl" for="kn-rr-dj-prog">Nombre del programa</label>
-          <input type="text" class="kn-rr-inp" id="kn-rr-dj-prog" maxlength="45" value="${esc(aireActual.programa)}" placeholder="Ej: K-Nation Radio 24/7">
-          <label class="kn-rr-dj-lbl" for="kn-rr-dj-tit">Canción / Título (opcional: se extrae solo)</label>
-          <input type="text" class="kn-rr-inp" id="kn-rr-dj-tit" maxlength="90" value="" placeholder="Vacío = título automático">
-          <label class="kn-rr-dj-lbl" for="kn-rr-dj-yt">Link de YouTube o Playlist pública</label>
-          <input type="url" class="kn-rr-inp" id="kn-rr-dj-yt" placeholder="Video o playlist (?list=PL...)">
-          <span class="kn-rr-feedback" id="kn-rr-dj-fb"></span>
-          <div class="kn-rr-dj-btns">
-            <button type="submit" class="kn-rr-send" id="kn-rr-dj-go">▶ Al aire</button>
-            <button type="button" class="kn-rr-dj-pause" id="kn-rr-dj-queue">+ Cola</button>
-            <button type="button" class="kn-rr-dj-pause" id="kn-rr-dj-next" title="Corte limpio al siguiente tema">⏭</button>
-          </div>
-          <div class="kn-rr-dj-cola">
-            <div class="kn-rr-dj-cola-hdr"><span id="kn-rr-dj-cola-tit">Cola (0)</span></div>
-            <div class="kn-rr-dj-cola-list" id="kn-rr-dj-cola-list"></div>
-          </div>
-        </form>
-      `;
-      document.body.appendChild(djBox);
+    // ── 6. PJAX opcional ÚNICAMENTE en modo demo fuera de knation.com.ar ──
+    if (pjaxDemoHabilitado) {
+      const pjaxBar = document.createElement("div");
+      pjaxBar.className = "kn-rr-pjax-bar";
+      document.body.appendChild(pjaxBar);
 
-      const djFb = document.getElementById("kn-rr-dj-fb");
-      const colaTitEl = document.getElementById("kn-rr-dj-cola-tit");
-      const colaListEl = document.getElementById("kn-rr-dj-cola-list");
-      const statsEl = document.getElementById("kn-rr-dj-stats");
-
-      pintarStatsDj = function () {
-        const m = aireActual.motor || {};
-        const w = aireActual.watchdog || {};
-        statsEl.innerHTML = `<span>🔊 Audio: <b>${m.oyentesAudio ?? 0}</b> · 💿 MP3 respaldo: <b>${m.mp3Respaldo ?? 0}</b></span><span>🛡️ Watchdog: <b>${w.fallosConsecutivos ? `${w.fallosConsecutivos} fallo(s)` : "OK"}</b></span>`;
-      };
-      pintarColaDj = function () {
-        const lista = Array.isArray(aireActual.cola) ? aireActual.cola : [];
-        const pre = aireActual.motor && aireActual.motor.proximaPrecargada;
-        const total = lista.length + (pre ? 1 : 0);
-        colaTitEl.textContent = `Cola (${total})`;
-        const filas = [];
-        if (pre && pre.titulo) {
-          filas.push(`<div class="kn-rr-dj-cola-it buf" title="Precargado en buffer para sonar sin cortes al terminar el tema actual"><span><b>⚡</b> ${esc(pre.titulo)}</span></div>`);
+      const pjaxMain = document.createElement("div");
+      pjaxMain.id = "kn-rr-pjax-main";
+      const footerEl = document.querySelector("footer, .js-footer");
+      let cursor = drawer.nextSibling;
+      const nodosMover = [];
+      while (cursor && cursor !== footerEl) {
+        const sig = cursor.nextSibling;
+        if (cursor.nodeType === 1 && !cursor.classList.contains("kn-rr-pjax-bar") && cursor.tagName !== "SCRIPT") {
+          nodosMover.push(cursor);
         }
-        lista.forEach((c, idx) => {
-          const num = idx + (pre ? 2 : 1);
-          filas.push(
-            `<div class="kn-rr-dj-cola-it">` +
-              `<span title="${esc(c.titulo)}"><b>${num}.</b> ${esc(c.titulo)}</span>` +
-              `<div class="kn-rr-dj-cola-acts">` +
-                `<button type="button" data-mover-cola="${c.id}" data-dir="arriba" title="Subir" ${idx === 0 ? "disabled" : ""}>↑</button>` +
-                `<button type="button" data-mover-cola="${c.id}" data-dir="abajo" title="Bajar" ${idx === lista.length - 1 ? "disabled" : ""}>↓</button>` +
-                `<button type="button" data-quitar-cola="${c.id}" title="Quitar">✕</button>` +
-              `</div>` +
-            `</div>`
-          );
-        });
-        colaListEl.innerHTML = filas.length
-          ? filas.join("")
-          : '<div style="font-size:11.5px;color:#9ca3af">Cola vacía → suena respaldo MP3 local 24/7.</div>';
-      };
-      pintarStatsDj(); pintarColaDj();
+        cursor = sig;
+      }
+      drawer.insertAdjacentElement("afterend", pjaxMain);
+      for (const n of nodosMover) pjaxMain.appendChild(n);
 
-      colaListEl.addEventListener("click", async (ev) => {
-        const btnMov = ev.target.closest("[data-mover-cola]");
-        if (btnMov && !btnMov.disabled) {
-          await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ accion: "mover_cola", colaId: Number(btnMov.dataset.moverCola), direccion: btnMov.dataset.dir })
-          }).catch(() => {});
-          return;
+      let seqNav = 0;
+      navegarPjax = async function (ruta) {
+        const miNav = ++seqNav;
+        pjaxBar.classList.add("cargando");
+        try {
+          const r = await fetch(`${rrOrigin}/api/public/replicaradio/pagina?ruta=${encodeURIComponent(ruta)}`, { credentials: "omit" });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const html = await r.text();
+          if (miNav !== seqNav) return;
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const hDoc = doc.querySelector("header.js-head-main, header[data-store='head']");
+          const fDoc = doc.querySelector("footer, .js-footer");
+          const nodos = [];
+          let cur = hDoc ? hDoc.nextSibling : doc.body.firstChild;
+          while (cur && cur !== fDoc) {
+            const next = cur.nextSibling;
+            if (cur.nodeType === 1 && cur.tagName !== "SCRIPT") nodos.push(document.adoptNode(cur));
+            cur = next;
+          }
+          pjaxMain.replaceChildren(...nodos);
+          if (doc.title) document.title = doc.title;
+          window.scrollTo(0, 0);
+        } catch { /* ignorar en demo */ }
+        finally {
+          if (miNav === seqNav) pjaxBar.classList.remove("cargando");
         }
-        const b = ev.target.closest("[data-quitar-cola]");
-        if (!b) return;
-        await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ accion: "quitar_cola", colaId: Number(b.dataset.quitarCola) })
-        }).catch(() => {});
-      });
-
-      const minBtn = document.getElementById("kn-rr-dj-min");
-      minBtn.addEventListener("click", () => {
-        const min = djBox.classList.toggle("min");
-        minBtn.textContent = min ? "Abrir" : "Min";
-      });
-
-      document.getElementById("kn-rr-dj-bot").addEventListener("click", async () => {
-        await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ accion: "toggle_bot" })
-        }).catch(() => {});
-      });
-
-      document.getElementById("kn-rr-dj-wd").addEventListener("click", async () => {
-        djFb.textContent = "Enviando alerta de prueba a Discord…"; djFb.className = "kn-rr-feedback";
-        try {
-          const r = await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ accion: "probar_watchdog" })
-          });
-          const j = await r.json();
-          const pr = j.alAire && j.alAire.pruebaWatchdog;
-          djFb.textContent = pr && pr.enviada ? `✓ Alerta enviada a ${pr.canales.join(", ")}!` : `⚠️ No enviada (${(pr && pr.motivo) || "revisá webhook"})`;
-          djFb.className = pr && pr.enviada ? "kn-rr-feedback ok" : "kn-rr-feedback err";
-        } catch (err) { djFb.textContent = err.message; djFb.className = "kn-rr-feedback err"; }
-      });
-
-      reqItemsEl.addEventListener("click", (ev) => {
-        const b = ev.target.closest("[data-dj-cargar]");
-        if (!b) return;
-        document.getElementById("kn-rr-dj-tit").value = b.dataset.djCargar;
-        djBox.classList.remove("min"); minBtn.textContent = "Min";
-        document.getElementById("kn-rr-dj-yt")?.focus();
-      });
-
-      document.getElementById("kn-rr-dj-form").addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const prog = document.getElementById("kn-rr-dj-prog").value;
-        const tit = document.getElementById("kn-rr-dj-tit").value;
-        const yt = document.getElementById("kn-rr-dj-yt").value;
-        djFb.textContent = ""; djFb.className = "kn-rr-feedback";
-        try {
-          const r = await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ programa: prog, titulo: tit, youtubeUrl: yt })
-          });
-          const j = await r.json();
-          if (!r.ok || !j.ok) throw new Error(j.error || "Error al actualizar.");
-          document.getElementById("kn-rr-dj-yt").value = "";
-          document.getElementById("kn-rr-dj-tit").value = "";
-          const imp = j.alAire && j.alAire.importados;
-          djFb.textContent = imp ? `✓ ¡Playlist importada (${imp} temas)!` : yt.trim() ? "✓ ¡Tema forzado al aire!" : "✓ Programa actualizado.";
-          djFb.className = "kn-rr-feedback ok";
-          if ((yt.trim() || imp) && !reproduciendo) iniciarAudio();
-        } catch (err) { djFb.textContent = err.message; djFb.className = "kn-rr-feedback err"; }
-      });
-
-      document.getElementById("kn-rr-dj-queue").addEventListener("click", async () => {
-        const prog = document.getElementById("kn-rr-dj-prog").value;
-        const tit = document.getElementById("kn-rr-dj-tit").value;
-        const yt = document.getElementById("kn-rr-dj-yt").value;
-        djFb.textContent = ""; djFb.className = "kn-rr-feedback";
-        try {
-          const r = await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ accion: "encolar", programa: prog, titulo: tit, youtubeUrl: yt })
-          });
-          const j = await r.json();
-          if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo encolar.");
-          document.getElementById("kn-rr-dj-yt").value = "";
-          document.getElementById("kn-rr-dj-tit").value = "";
-          const imp = j.alAire && j.alAire.importados;
-          djFb.textContent = imp ? `✓ ¡Playlist encolada (${imp} temas)!` : "✓ Sumada a la cola.";
-          djFb.className = "kn-rr-feedback ok";
-        } catch (err) { djFb.textContent = err.message; djFb.className = "kn-rr-feedback err"; }
-      });
-
-      document.getElementById("kn-rr-dj-next").addEventListener("click", async () => {
-        djFb.textContent = "";
-        try {
-          const r = await fetch(`${rrOrigin}/api/public/replicaradio/dj`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ accion: "siguiente" })
-          });
-          const j = await r.json();
-          if (!r.ok || !j.ok) throw new Error(j.error || "No se pudo saltar.");
-          djFb.textContent = "⏭ Saltando al siguiente tema sin cortar la transmisión…";
-          djFb.className = "kn-rr-feedback ok";
-        } catch (err) { djFb.textContent = err.message; djFb.className = "kn-rr-feedback err"; }
-      });
+      };
     }
   }
 

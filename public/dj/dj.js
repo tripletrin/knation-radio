@@ -103,27 +103,106 @@
   function conectarSse() {
     if (state.sse) {
       try { state.sse.close(); } catch {}
+      state.sse = null;
     }
-    const es = new EventSource("/api/public/replicaradio/stream");
+    const es = new EventSource("/api/dj/stream");
     state.sse = es;
     es.addEventListener("init", (ev) => {
       try {
         state.estado = JSON.parse(ev.data);
         renderAire();
+        renderChatDj();
       } catch {}
     });
     es.addEventListener("aire", (ev) => {
       try {
         const alAire = JSON.parse(ev.data);
-        if (!state.estado) state.estado = { mensajes: [], pedidos: [], conectados: 0, alAire };
+        if (!state.estado) state.estado = { mensajes: [], chatPausado: false, conectados: 0, alAire };
         else state.estado.alAire = alAire;
+        if (alAire && alAire.chatPausado !== undefined) state.estado.chatPausado = alAire.chatPausado;
         renderAire();
+        renderChatDj();
+      } catch {}
+    });
+    es.addEventListener("chat", (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (!state.estado) state.estado = { mensajes: [], chatPausado: false, conectados: 0, alAire: null };
+        if (!Array.isArray(state.estado.mensajes)) state.estado.mensajes = [];
+        if (msg && msg.id && !state.estado.mensajes.some((x) => x.id === msg.id)) {
+          state.estado.mensajes.push(msg);
+          if (state.estado.mensajes.length > 60) state.estado.mensajes.shift();
+          renderChatDj();
+        }
+      } catch {}
+    });
+    es.addEventListener("chat_borrado", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (state.estado && Array.isArray(state.estado.mensajes)) {
+          state.estado.mensajes = state.estado.mensajes.filter((m) => m.id !== Number(d.id));
+          renderChatDj();
+        }
+      } catch {}
+    });
+    es.addEventListener("chat_limpio", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (state.estado) {
+          state.estado.mensajes = Array.isArray(d.mensajes) ? d.mensajes : [];
+          renderChatDj();
+        }
+      } catch {}
+    });
+    es.addEventListener("chat_estado", (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (state.estado) {
+          state.estado.chatPausado = Boolean(d.chatPausado);
+          renderChatDj();
+        }
       } catch {}
     });
   }
 
+  function renderChatDj() {
+    const est = state.estado;
+    const badge = $("djChatEstado");
+    const btnToggle = $("btnToggleChat");
+    const listaEl = $("djChatLista");
+    if (!badge || !btnToggle || !listaEl) return;
+
+    const pausado = Boolean(est && (est.chatPausado || (est.alAire && est.alAire.chatPausado)));
+    badge.textContent = pausado ? "Pausado" : "Activo";
+    badge.className = `tag ${pausado ? "tag-warn" : "tag-ok"}`;
+    btnToggle.textContent = pausado ? "Reanudar chat" : "Pausar chat";
+
+    const mensajes = (est && Array.isArray(est.mensajes)) ? est.mensajes : [];
+    if (!mensajes.length) {
+      listaEl.innerHTML = '<div class="empty-state">Todavía no hay mensajes en el chat.</div>';
+      return;
+    }
+
+    listaEl.innerHTML = mensajes.slice().reverse().map((m) => `
+      <div class="list-row">
+        <div class="list-main">
+          <div class="dj-chat-meta">
+            <span class="dj-chat-time">${esc(m.hora || "")}</span>
+            <span class="dj-chat-nick">${esc(m.apodo || "Oyente")}</span>
+            ${m.tipo === "sistema" ? '<span class="tag">Sistema</span>' : ""}
+          </div>
+          <div class="list-sub">${esc(m.texto || "")}</div>
+        </div>
+        <div class="list-actions">
+          <button class="btn btn-xs btn-ghost" type="button" data-del-chat="${m.id}" title="Borrar mensaje">✕</button>
+        </div>
+      </div>
+    `).join("");
+  }
+
   function renderTodo() {
     renderAire();
+    renderChatDj();
     renderCalendario();
     renderLocuciones();
     renderCreadores();
@@ -689,11 +768,57 @@
     });
 
     const doLogout = async () => {
+      if (state.sse) {
+        try { state.sse.close(); } catch {}
+        state.sse = null;
+      }
       await api("/api/dj/logout", { method: "POST" }).catch(() => {});
+      state.autenticado = false;
       mostrarLogin();
     };
     $("btnLogout").addEventListener("click", doLogout);
     $("btnLogoutMob").addEventListener("click", doLogout);
+
+    // Moderación de chat público
+    $("btnToggleChat").addEventListener("click", async () => {
+      try {
+        const r = await api("/api/dj/chat", {
+          method: "POST",
+          body: JSON.stringify({ accion: "toggle_pausa" })
+        });
+        if (state.estado) state.estado.chatPausado = Boolean(r.chatPausado);
+        renderChatDj();
+        toast(r.chatPausado ? "Chat pausado" : "Chat reanudado");
+      } catch (e) { toast(e.message, "err"); }
+    });
+
+    $("btnLimpiarChat").addEventListener("click", async () => {
+      if (!confirm("¿Borrar todos los mensajes actuales del chat público?")) return;
+      try {
+        const r = await api("/api/dj/chat", {
+          method: "POST",
+          body: JSON.stringify({ accion: "limpiar" })
+        });
+        if (state.estado) state.estado.mensajes = r.mensajes || [];
+        renderChatDj();
+        toast("Chat limpiado");
+      } catch (e) { toast(e.message, "err"); }
+    });
+
+    $("djChatLista").addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("[data-del-chat]");
+      if (!btn) return;
+      const mensajeId = Number(btn.dataset.delChat);
+      try {
+        const r = await api("/api/dj/chat", {
+          method: "POST",
+          body: JSON.stringify({ accion: "borrar_mensaje", mensajeId })
+        });
+        if (state.estado) state.estado.mensajes = r.mensajes || [];
+        renderChatDj();
+        toast("Mensaje eliminado");
+      } catch (e) { toast(e.message, "err"); }
+    });
 
     // Monitor audio
     $("btnMonitor").addEventListener("click", toggleMonitor);
@@ -939,6 +1064,14 @@
       const ses = await api("/api/dj/sesion");
       state.requiereClave = Boolean(ses.requiereClave);
       state.autenticado = Boolean(ses.autenticado);
+      if (ses.configurado === false) {
+        mostrarLogin();
+        if (ses.errorConfig) {
+          $("loginError").textContent = ses.errorConfig;
+          $("loginError").classList.remove("hidden");
+        }
+        return;
+      }
       if (state.requiereClave && !state.autenticado) {
         mostrarLogin();
       } else {

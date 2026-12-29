@@ -9,10 +9,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/dj/dj.css?v=4">
+  <link rel="stylesheet" href="/dj/dj.css?v=5">
 </head>
 <body>
-  <!-- Acceso DJ (solo si RADIO_DJ_PASSWORD está activa) -->
+  <!-- Acceso DJ (Fail-Closed: exige RADIO_DJ_PASSWORD >= 10 caracteres) -->
   <div id="loginGate" class="login-gate hidden">
     <div class="login-card">
       <img src="/replicaradio/logo-knation-radio.webp" alt="K-Nation Radio" class="login-logo">
@@ -79,7 +79,7 @@
           <span class="monitor-label">Escuchar señal</span>
         </button>
         <div class="sidebar-links">
-          <a href="/replicaradio" target="_blank" rel="noopener" class="text-link">Abrir demo</a>
+          <a href="https://www.knation.com.ar" target="_blank" rel="noopener" class="text-link">Abrir tienda</a>
           <button id="btnLogout" class="text-link hidden" type="button">Cerrar sesión</button>
         </div>
       </div>
@@ -132,7 +132,7 @@
           <div class="view-head">
             <div>
               <h1>Cabina al aire</h1>
-              <p class="muted">Control en tiempo real de la transmisión y próximas canciones.</p>
+              <p class="muted">Control en tiempo real de la transmisión, cola y moderación del chat.</p>
             </div>
             <div class="head-actions">
               <button id="btnSiguiente" class="btn btn-primary btn-sm" type="button">Siguiente tema</button>
@@ -183,14 +183,27 @@
               </article>
             </div>
 
-            <!-- Columna derecha: A continuación (Cola manual + Playlist programada) -->
-            <article class="panel panel-queue">
-              <div class="panel-head">
-                <h2>A continuación <span id="colaCount" class="count-badge">0</span></h2>
-                <button id="btnVaciarCola" class="btn btn-xs btn-ghost hidden" type="button">Vaciar cola</button>
-              </div>
-              <div id="colaLista" class="clean-list"></div>
-            </article>
+            <!-- Columna derecha: A continuación + Moderación de Chat en vivo -->
+            <div class="col-stack">
+              <article class="panel panel-queue">
+                <div class="panel-head">
+                  <h2>A continuación <span id="colaCount" class="count-badge">0</span></h2>
+                  <button id="btnVaciarCola" class="btn btn-xs btn-ghost hidden" type="button">Vaciar cola</button>
+                </div>
+                <div id="colaLista" class="clean-list"></div>
+              </article>
+
+              <article class="panel panel-chat-mod">
+                <div class="panel-head">
+                  <h2>Chat en vivo <span id="djChatEstado" class="tag tag-ok">Activo</span></h2>
+                  <div class="list-actions">
+                    <button id="btnToggleChat" class="btn btn-xs btn-secondary" type="button">Pausar chat</button>
+                    <button id="btnLimpiarChat" class="btn btn-xs btn-ghost" type="button">Limpiar</button>
+                  </div>
+                </div>
+                <div id="djChatLista" class="clean-list dj-chat-feed"></div>
+              </article>
+            </div>
           </div>
         </section>
 
@@ -496,6 +509,6 @@
   <audio id="audioMonitor" preload="none"></audio>
   <audio id="audioPreview" preload="none"></audio>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/dj/dj.js?v=4" defer></script>
+  <script src="/dj/dj.js?v=5" defer></script>
 </body>
 </html>

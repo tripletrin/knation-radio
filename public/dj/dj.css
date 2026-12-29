@@ -372,6 +372,28 @@ code {
   font-size: 13px;
 }
 
+.dj-chat-feed {
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.dj-chat-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.dj-chat-nick {
+  font-weight: 700;
+  color: var(--text);
+}
+.dj-chat-time {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
 /* ==================== CALENDARIO SEMANAL ==================== */
 .day-bar {
   display: flex;

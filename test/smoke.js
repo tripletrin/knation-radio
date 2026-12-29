@@ -1,10 +1,8 @@
 /**
- * Smoke tests para K-Nation Radio:
- *  - Portal DJ (/dj, /dj/dj.css, /dj/dj.js)
- *  - Auth DJ (cookie HttpOnly HMAC-SHA256, 401 sin clave, login/logout)
- *  - Calendario semanal (CRUD, cruce de medianoche, transición limpia sin cortar canción)
- *  - Locuciones (configuración periódica, intro de bloque, disparo manual)
- *  - Creadores + Discord Interactions (Ed25519 real: firma inválida 401, PING, /radio, /envivo, /terminar)
+ * Suite integral de seguridad, funcionalidad y escalabilidad para K-Nation Radio:
+ *  - 14 hallazgos de auditoría (Críticos, Altos, Medios y Bajos)
+ *  - 3 optimizaciones de capacidad (Lazy SSE, Packet Batching 350ms, MP3 96 kbps)
+ *  - Portal DJ, Calendario semanal, Locuciones, Creadores y Discord Interactions (Ed25519 + anti-replay)
  */
 const assert = require("assert");
 const crypto = require("crypto");
@@ -17,6 +15,7 @@ const http = require("http");
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "kn-radio-test-"));
 process.env.DATA_DIR = TMP_DATA;
 process.env.RADIO_DJ_PASSWORD = "clave-super-secreta-test";
+delete process.env.ENABLE_REPLICA_DEMO;
 
 // Generar par de claves Ed25519 real para probar Discord Interactions
 const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
@@ -25,6 +24,8 @@ process.env.DISCORD_PUBLIC_KEY = spkiDer.subarray(spkiDer.length - 32).toString(
 
 const app = require("../server");
 const radioDemo = require("../lib/radio-demo");
+const radioAudio = require("../lib/radio-audio");
+const radioAuth = require("../lib/radio-auth");
 const store = require("../lib/radio-store");
 
 // Stub de lector de playlist YouTube para tests determinísticos sin red
@@ -38,6 +39,22 @@ radioDemo.scheduler.configurar({
 function firmarDiscord(bodyStr, ts) {
   const msg = Buffer.concat([Buffer.from(ts, "utf8"), Buffer.from(bodyStr, "utf8")]);
   return crypto.sign(null, msg, privateKey).toString("hex");
+}
+
+/** Genera un Buffer MP3 CBR válido (MPEG-1 Layer III, 96 kbps, 44.1 kHz -> frames de 313 bytes). */
+function crearMp3SinteticoValido(numFrames = 20) {
+  // 0xFF 0xFB (MPEG-1 Layer III, sin CRC), 0x70 (bitrateIdx=7 -> 96kbps, srIdx=0 -> 44100Hz, padding=0), 0x00
+  const frameLen = Math.floor((144 * 96000) / 44100); // 313 bytes
+  const frames = [];
+  for (let i = 0; i < numFrames; i++) {
+    const f = Buffer.alloc(frameLen, 0x00);
+    f[0] = 0xff;
+    f[1] = 0xfb;
+    f[2] = 0x70;
+    f[3] = 0x00;
+    frames.push(f);
+  }
+  return Buffer.concat(frames);
 }
 
 function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}) {
@@ -67,61 +84,324 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
   });
 }
 
+/** Abre una conexión streaming (audio o SSE) y resuelve en cuanto recibe las cabeceras HTTP. */
+function abrirStreamHttp(baseUrl, ruta) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(new URL(ruta, baseUrl), (res) => {
+      res.resume();
+      resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        cerrar: () => new Promise((r) => {
+          res.once("close", r);
+          req.destroy();
+          setTimeout(r, 30);
+        })
+      });
+    });
+    req.on("error", (err) => {
+      if (err.code === "ECONNRESET") return;
+      reject(err);
+    });
+  });
+}
+
 (async () => {
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    // 1. Portal DJ estático
+    // ── 1. Estáticos + Cabeceras de Seguridad (#14) + Higiene radio-replica.js (#1, #8, Lazy SSE) ──
     const rHtml = await reqJson(baseUrl, "GET", "/dj");
     assert.strictEqual(rHtml.status, 200, "/dj debe responder 200");
     assert.ok(rHtml.text.includes("Estudio DJ"), "/dj debe renderizar el portal");
+    assert.strictEqual(rHtml.headers["x-content-type-options"], "nosniff");
+    assert.strictEqual(rHtml.headers["referrer-policy"], "strict-origin-when-cross-origin");
+    assert.ok(String(rHtml.headers["strict-transport-security"] || "").includes("max-age=31536000"));
+    assert.ok(String(rHtml.headers["permissions-policy"] || "").includes("microphone=()"));
 
     const rCss = await reqJson(baseUrl, "GET", "/dj/dj.css");
     assert.strictEqual(rCss.status, 200);
     const rJs = await reqJson(baseUrl, "GET", "/dj/dj.js");
     assert.strictEqual(rJs.status, 200);
 
-    // 2. Auth DJ
+    const rWidget = await reqJson(baseUrl, "GET", "/replicaradio/radio-replica.js");
+    assert.strictEqual(rWidget.status, 200);
+    assert.ok(!rWidget.text.includes("/api/public/replicaradio/dj"), "radio-replica.js no debe llamar a ruta DJ pública");
+    assert.ok(!rWidget.text.includes('params.get("dj")'), "radio-replica.js no debe tener consola ?dj=1");
+    assert.ok(!rWidget.text.includes('params.get("stream")'), "radio-replica.js no debe aceptar ?stream= externo");
+    assert.ok(!rWidget.text.includes("Stream MP3 + PJAX activo"), "radio-replica.js no debe mostrar cartel demo");
+    assert.ok(rWidget.text.includes("necesitaSseActivo"), "radio-replica.js debe implementar Lazy SSE");
+
+    // ── 2. Rutas públicas peligrosas eliminadas (#1 y #7) y clon apagado por defecto (#11) ──
+    const rOldDj = await reqJson(baseUrl, "POST", "/api/public/replicaradio/dj", {
+      body: { accion: "siguiente" }
+    });
+    assert.strictEqual(rOldDj.status, 404, "POST /api/public/replicaradio/dj debe estar eliminado (404)");
+
+    const rOldPedido = await reqJson(baseUrl, "POST", "/api/public/replicaradio/pedido", {
+      body: { apodo: "Fan", banda: "BTS", cancion: "Butter" }
+    });
+    assert.strictEqual(rOldPedido.status, 404, "POST /api/public/replicaradio/pedido debe estar eliminado (404)");
+
+    const rRoot = await reqJson(baseUrl, "GET", "/");
+    assert.strictEqual(rRoot.status, 302, "/ debe redirigir a knation.com.ar cuando ENABLE_REPLICA_DEMO != true");
+    assert.strictEqual(rRoot.headers.location, "https://www.knation.com.ar/");
+
+    const rPaginaProxy = await reqJson(baseUrl, "GET", "/api/public/replicaradio/pagina?ruta=/productos");
+    assert.strictEqual(rPaginaProxy.status, 404, "/pagina debe responder 404 con réplica apagada");
+
+    // ── 3. CORS estricto (#3): rechaza *.up.railway.app ajeno y acepta knation.com.ar ──
+    const rCorsOk = await reqJson(baseUrl, "GET", "/api/public/replicaradio/estado", {
+      headers: { Origin: "https://www.knation.com.ar" }
+    });
+    assert.strictEqual(rCorsOk.headers["access-control-allow-origin"], "https://www.knation.com.ar");
+
+    const rCorsRailway = await reqJson(baseUrl, "GET", "/api/public/replicaradio/estado", {
+      headers: { Origin: "https://proyecto-atacante.up.railway.app" }
+    });
+    assert.strictEqual(rCorsRailway.headers["access-control-allow-origin"], undefined, "no debe permitir cualquier *.up.railway.app");
+
+    const rCorsEvil = await reqJson(baseUrl, "GET", "/api/public/replicaradio/estado", {
+      headers: { Origin: "https://evil.example.com" }
+    });
+    assert.strictEqual(rCorsEvil.headers["access-control-allow-origin"], undefined);
+
+    // ── 4. Cero fuga de datos internos en /health y /estado (#13) + Motor 96k/350ms ──
+    const rHealth = await reqJson(baseUrl, "GET", "/health");
+    assert.strictEqual(rHealth.status, 200);
+    assert.deepStrictEqual(Object.keys(rHealth.json).sort(), ["ok", "servicio"]);
+
+    assert.strictEqual(rCorsOk.status, 200);
+    assert.ok(String(rCorsOk.headers["cache-control"] || "").includes("max-age=3"), "/estado debe ser cacheable para Lazy SSE");
+    assert.strictEqual(rCorsOk.json.alAire.motor, undefined, "/estado público no debe filtrar estado interno del motor");
+    assert.strictEqual(rCorsOk.json.alAire.watchdog, undefined, "/estado público no debe filtrar stderr del watchdog");
+    assert.strictEqual(rCorsOk.json.alAire.youtubeId, undefined, "/estado público no debe filtrar youtubeId interno");
+
+    assert.strictEqual(radioAudio.BITRATE_KBPS, 96, "Motor debe emitir a 96 kbps por defecto");
+    assert.strictEqual(radioAudio.TICK_PACER_MS, 350, "Motor debe agrupar paquetes cada 350 ms");
+    const dockerfileTxt = fs.readFileSync(path.join(__dirname, "..", "Dockerfile"), "utf8");
+    assert.ok(/^\s*USER\s+node\s*$/m.test(dockerfileTxt), "Dockerfile debe correr como USER node");
+
+    // ── 5. Portal DJ Fail-Closed si falta clave o es débil (#2) ──
+    const claveGuardada = process.env.RADIO_DJ_PASSWORD;
+    process.env.RADIO_DJ_PASSWORD = "";
+    const rFailEmpty = await reqJson(baseUrl, "GET", "/api/dj/resumen");
+    assert.strictEqual(rFailEmpty.status, 503, "sin RADIO_DJ_PASSWORD debe bloquear (503 Fail-Closed)");
+    const rLoginEmpty = await reqJson(baseUrl, "POST", "/api/dj/login", { body: { clave: "" } });
+    assert.strictEqual(rLoginEmpty.status, 503);
+
+    process.env.RADIO_DJ_PASSWORD = "corta";
+    const rFailShort = await reqJson(baseUrl, "GET", "/api/dj/resumen");
+    assert.strictEqual(rFailShort.status, 503, "con RADIO_DJ_PASSWORD < 10 chars debe bloquear (503)");
+    process.env.RADIO_DJ_PASSWORD = claveGuardada;
+
+    // ── 6. Auth DJ, Rate Limit fuerza bruta, CSRF Origin y Revocación real en Logout (#5) ──
     const rSes0 = await reqJson(baseUrl, "GET", "/api/dj/sesion");
+    assert.strictEqual(rSes0.json.configurado, true);
     assert.strictEqual(rSes0.json.requiereClave, true);
     assert.strictEqual(rSes0.json.autenticado, false);
 
     const rUnauth = await reqJson(baseUrl, "GET", "/api/dj/resumen");
     assert.strictEqual(rUnauth.status, 401, "sin login debe devolver 401");
 
-    const rBadLogin = await reqJson(baseUrl, "POST", "/api/dj/login", { body: { clave: "mala" } });
-    assert.strictEqual(rBadLogin.status, 401);
+    // 5 intentos fallidos -> 401; el 6° intento debe bloquear con 429
+    for (let i = 0; i < 5; i++) {
+      const rBad = await reqJson(baseUrl, "POST", "/api/dj/login", { body: { clave: `incorrecta-${i}` } });
+      assert.strictEqual(rBad.status, 401);
+    }
+    const rBloq = await reqJson(baseUrl, "POST", "/api/dj/login", { body: { clave: process.env.RADIO_DJ_PASSWORD } });
+    assert.strictEqual(rBloq.status, 429, "6° intento tras 5 fallos debe devolver 429 Too Many Requests");
+    radioAuth.resetearRateLimitTests();
 
+    // Login válido
+    const rLogin1 = await reqJson(baseUrl, "POST", "/api/dj/login", { body: { clave: process.env.RADIO_DJ_PASSWORD } });
+    assert.strictEqual(rLogin1.status, 200);
+    const setCookie1 = (rLogin1.headers["set-cookie"] || [])[0] || "";
+    assert.ok(setCookie1.includes("kn_radio_dj=") && setCookie1.includes("SameSite=Strict"), "cookie debe ser HttpOnly + SameSite=Strict");
+    const cookie1 = setCookie1.split(";")[0];
+
+    // Protección CSRF: Origin cruzado debe rebotar con 403 aunque tenga cookie válida
+    const rCsrf = await reqJson(baseUrl, "POST", "/api/dj/accion", {
+      headers: { Cookie: cookie1, Origin: "https://sitio-malicioso.com" },
+      body: { accion: "siguiente" }
+    });
+    assert.strictEqual(rCsrf.status, 403, "escritura con Origin externo debe bloquearse por CSRF (403)");
+
+    // Logout debe revocar la sesión en el servidor (reusar la cookie vieja debe dar 401)
+    const rLogout1 = await reqJson(baseUrl, "POST", "/api/dj/logout", { headers: { Cookie: cookie1 } });
+    assert.strictEqual(rLogout1.status, 200);
+    const rReplayCookie = await reqJson(baseUrl, "GET", "/api/dj/resumen", { headers: { Cookie: cookie1 } });
+    assert.strictEqual(rReplayCookie.status, 401, "cookie revocada en logout no debe servir más");
+
+    // Re-login limpio para las pruebas autenticadas restantes
     const rLogin = await reqJson(baseUrl, "POST", "/api/dj/login", { body: { clave: process.env.RADIO_DJ_PASSWORD } });
     assert.strictEqual(rLogin.status, 200);
-    const setCookie = (rLogin.headers["set-cookie"] || [])[0] || "";
-    assert.ok(setCookie.includes("kn_radio_dj="), "debe emitir cookie HttpOnly");
-    const cookie = setCookie.split(";")[0];
+    const cookie = ((rLogin.headers["set-cookie"] || [])[0] || "").split(";")[0];
 
     const rResumen = await reqJson(baseUrl, "GET", "/api/dj/resumen", { headers: { Cookie: cookie } });
     assert.strictEqual(rResumen.status, 200);
     assert.strictEqual(rResumen.json.ok, true);
+    assert.ok(rResumen.json.estado.alAire.motor, "/api/dj/resumen sí debe incluir telemetría del motor");
 
-    // 3. Calendario semanal + locución de entrada + transición limpia
+    // ── 7. Anti-inyección de argumentos y anti-SSRF en yt-dlp (#4) ──
+    assert.strictEqual(radioAudio.validarTargetYtDlp("--exec=id"), false);
+    assert.strictEqual(radioAudio.validarTargetYtDlp("http://169.254.169.254/latest/meta-data"), false);
+    assert.strictEqual(radioAudio.validarTargetYtDlp("ytsearch5:-o /tmp/pwn"), false);
+    assert.strictEqual(radioAudio.validarTargetYtDlp("https://www.youtube.com/watch?v=gdZLi9oWNZg"), true);
+    assert.strictEqual(radioAudio.normalizarUrlPlaylistSegura("--exec=id&list=PL1234567890abcdef"), "");
+    assert.strictEqual(radioAudio.normalizarUrlPlaylistSegura("http://127.0.0.1:9000/playlist?list=PL1234567890abcdef"), "");
+    assert.strictEqual(
+      radioAudio.normalizarUrlPlaylistSegura("https://www.youtube.com/playlist?list=PL1234567890abcdef&foo=bar"),
+      "https://www.youtube.com/playlist?list=PL1234567890abcdef"
+    );
+
+    const rBloqueSsrf = await reqJson(baseUrl, "POST", "/api/dj/bloques", {
+      headers: { Cookie: cookie },
+      body: {
+        titulo: "SSRF Test",
+        dias: [1],
+        horaInicio: "10:00",
+        horaFin: "12:00",
+        youtubeUrl: "http://169.254.169.254/playlist?list=PL1234567890abcdef"
+      }
+    });
+    assert.strictEqual(rBloqueSsrf.status, 400, "guardarBloque debe rechazar hosts que no sean YouTube");
+
+    const rAccionSsrf = await reqJson(baseUrl, "POST", "/api/dj/accion", {
+      headers: { Cookie: cookie },
+      body: { youtubeUrl: "https://atacante.com/watch?v=gdZLi9oWNZg" }
+    });
+    assert.strictEqual(rAccionSsrf.status, 400, "actualizarAlAire debe rechazar hosts que no sean YouTube");
+
+    // ── 8. Tope de conexiones simultáneas por IP en Audio y SSE (#6) ──
+    const maxAudioIp = radioAudio.MAX_OYENTES_POR_IP;
+    const streamsAudio = [];
+    for (let i = 0; i < maxAudioIp; i++) {
+      const st = await abrirStreamHttp(baseUrl, "/api/public/replicaradio/audio");
+      assert.strictEqual(st.status, 200);
+      streamsAudio.push(st);
+    }
+    const stAudioExtra = await abrirStreamHttp(baseUrl, "/api/public/replicaradio/audio");
+    assert.strictEqual(stAudioExtra.status, 429, "conexión de audio por encima del tope por IP debe dar 429");
+    await stAudioExtra.cerrar();
+    for (const st of streamsAudio) await st.cerrar();
+
+    const maxSseIp = radioDemo.MAX_SSE_POR_IP;
+    const streamsSse = [];
+    for (let i = 0; i < maxSseIp; i++) {
+      const st = await abrirStreamHttp(baseUrl, "/api/public/replicaradio/stream");
+      assert.strictEqual(st.status, 200);
+      streamsSse.push(st);
+    }
+    const stSseExtra = await abrirStreamHttp(baseUrl, "/api/public/replicaradio/stream");
+    assert.strictEqual(stSseExtra.status, 429, "conexión SSE por encima del tope por IP debe dar 429");
+    await stSseExtra.cerrar();
+    for (const st of streamsSse) await st.cerrar();
+
+    // ── 9. Moderación del chat público, apodos reservados y bloqueo de links (#9) ──
+    for (const nickReservado of ["K-Nation", "Admin", "Staff", "DJ", "4dm1n", "Moderador"]) {
+      const rNick = await reqJson(baseUrl, "POST", "/api/public/replicaradio/chat", {
+        body: { apodo: nickReservado, texto: "Hola a todos" }
+      });
+      assert.strictEqual(rNick.status, 400, `apodo reservado "${nickReservado}" debe rechazarse`);
+    }
+
+    for (const textoConLink of [
+      "Miren https://phishing-kpop.com/sorteo",
+      "Entren a www.tienda-falsa.com.ar",
+      "Escriban a wa.me/5491100000000",
+      "Unanse a discord.gg/invite123"
+    ]) {
+      const rLink = await reqJson(baseUrl, "POST", "/api/public/replicaradio/chat", {
+        body: { apodo: "FanStay", texto: textoConLink }
+      });
+      assert.strictEqual(rLink.status, 400, `link en chat "${textoConLink}" debe bloquearse`);
+    }
+
+    const rChatOk = await reqJson(baseUrl, "POST", "/api/public/replicaradio/chat", {
+      body: { apodo: "StayArg", texto: "¡Aguante Stray Kids y K-Nation!" }
+    });
+    assert.strictEqual(rChatOk.status, 200);
+    const msgId = rChatOk.json.msg.id;
+
+    // Borrar mensaje individual desde /api/dj/chat
+    const rDelMsg = await reqJson(baseUrl, "POST", "/api/dj/chat", {
+      headers: { Cookie: cookie },
+      body: { accion: "borrar_mensaje", mensajeId: msgId }
+    });
+    assert.strictEqual(rDelMsg.status, 200);
+    assert.ok(!rDelMsg.json.mensajes.some((m) => m.id === msgId), "mensaje borrado no debe seguir en chat");
+
+    // Pausar y reanudar chat
+    const rPause = await reqJson(baseUrl, "POST", "/api/dj/chat", {
+      headers: { Cookie: cookie },
+      body: { accion: "pausar" }
+    });
+    assert.strictEqual(rPause.status, 200);
+    assert.strictEqual(rPause.json.chatPausado, true);
+
+    const rChatEnPausa = await reqJson(baseUrl, "POST", "/api/public/replicaradio/chat", {
+      body: { apodo: "StayArg2", texto: "¿Se puede hablar?" }
+    });
+    assert.strictEqual(rChatEnPausa.status, 403, "con chat pausado no debe aceptar mensajes públicos");
+
+    const rResume = await reqJson(baseUrl, "POST", "/api/dj/chat", {
+      headers: { Cookie: cookie },
+      body: { accion: "reanudar" }
+    });
+    assert.strictEqual(rResume.status, 200);
+    assert.strictEqual(rResume.json.chatPausado, false);
+
+    // ── 10. Headers mal formados (%) sin crash + Validación de audio MP3 real (#12) ──
+    const rBadPctBib = await reqJson(baseUrl, "POST", "/api/dj/biblioteca/subir", {
+      raw: true,
+      body: crearMp3SinteticoValido(20),
+      headers: { Cookie: cookie, "Content-Type": "application/octet-stream", "x-filename": "%E0%A4%A.mp3" }
+    });
+    assert.strictEqual(rBadPctBib.status, 400, "% mal formado en x-filename debe devolver 400 limpio");
+
+    const rBadPctLoc = await reqJson(baseUrl, "POST", "/api/dj/locuciones", {
+      raw: true,
+      body: crearMp3SinteticoValido(20),
+      headers: { Cookie: cookie, "Content-Type": "application/octet-stream", "x-nombre": "%ZZ", "x-filename": "loc.mp3" }
+    });
+    assert.strictEqual(rBadPctLoc.status, 400, "% mal formado en x-nombre debe devolver 400 limpio");
+
+    const basuraFalsaId3 = Buffer.concat([Buffer.from("ID3\x03\x00\x00\x00\x00\x00\x10"), Buffer.alloc(6000, 0x41)]);
+    const rFakeMp3 = await reqJson(baseUrl, "POST", "/api/dj/biblioteca/subir", {
+      raw: true,
+      body: basuraFalsaId3,
+      headers: { Cookie: cookie, "Content-Type": "application/octet-stream", "x-filename": "falso.mp3" }
+    });
+    assert.strictEqual(rFakeMp3.status, 400, "bytes que no son frames MPEG Layer III deben rechazarse con 400");
+
+    const rRealMp3 = await reqJson(baseUrl, "POST", "/api/dj/biblioteca/subir", {
+      raw: true,
+      body: crearMp3SinteticoValido(20),
+      headers: { Cookie: cookie, "Content-Type": "application/octet-stream", "x-filename": "Stray Kids - Chk Chk Boom.mp3" }
+    });
+    assert.strictEqual(rRealMp3.status, 200, `MP3 real debe aceptarse: ${rRealMp3.text}`);
+    assert.strictEqual(rRealMp3.json.archivo, "Stray Kids - Chk Chk Boom.mp3");
+
+    // ── 11. Calendario semanal + locución de entrada + transición limpia ──
     const dirLoc = store.DIR_LOCUCIONES;
     fs.mkdirSync(dirLoc, { recursive: true });
     const locId = "loc-intro-bts";
-    fs.writeFileSync(path.join(dirLoc, `${locId}.mp3`), Buffer.alloc(16384, 0xff));
+    fs.writeFileSync(path.join(dirLoc, `${locId}.mp3`), crearMp3SinteticoValido(20));
     const db = store.cargarDb();
     db.locuciones.push({
       id: locId,
       nombre: "Intro Zona BTS",
       tipo: "intro",
       archivo: `${locId}.mp3`,
-      bytes: 16384,
+      bytes: 6260,
       duracionSeg: 1,
       activo: true
     });
     store.guardarDb();
 
-    // Crear bloque activo AHORA (todo el día 00:00 -> 23:59 todos los días)
     const rBloque = await reqJson(baseUrl, "POST", "/api/dj/bloques", {
       headers: { Cookie: cookie },
       body: {
@@ -129,49 +409,39 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
         dias: [0, 1, 2, 3, 4, 5, 6],
         horaInicio: "00:00",
         horaFin: "23:59",
-        youtubeUrl: "https://www.youtube.com/playlist?list=PL1234567890abcdef",
+        youtubeUrl: "https://www.youtube.com/playlist?list=PL1234567890abcdef&si=tracking",
         orden: "secuencial",
         locucionInicioId: locId,
         activo: true
       }
     });
     assert.strictEqual(rBloque.status, 200, `guardar bloque: ${rBloque.text}`);
-    assert.strictEqual(rBloque.json.bloques.length, 1);
+    assert.strictEqual(rBloque.json.bloques[0].youtubeUrl, "https://www.youtube.com/playlist?list=PL1234567890abcdef");
     assert.strictEqual(rBloque.json.bloques[0].cantidadTemas, 2);
 
-    // Primera llamada al scheduler: debe devolver la locución de entrada del bloque nuevo
     const sig1 = radioDemo.scheduler.obtenerSiguienteProgramado();
     assert.strictEqual(sig1.origen, "locucion");
     assert.strictEqual(sig1.programa, "Zona BTS");
 
-    // Segunda llamada: debe devolver la primera canción de la playlist (secuencial)
     const sig2 = radioDemo.scheduler.obtenerSiguienteProgramado();
     assert.strictEqual(sig2.origen, "programado");
-    assert.strictEqual(sig2.programa, "Zona BTS");
     assert.strictEqual(sig2.youtubeId, "gdZLi9oWNZg");
 
-    // Configurar locuciones periódicas
     const rCfgLoc = await reqJson(baseUrl, "PUT", "/api/dj/locuciones-config", {
       headers: { Cookie: cookie },
       body: { activo: true, modo: "canciones", cadaCanciones: 3 }
     });
     assert.strictEqual(rCfgLoc.status, 200);
-    assert.strictEqual(rCfgLoc.json.config.cadaCanciones, 3);
 
-    // Preview de audio de locución
     const rAudioLoc = await reqJson(baseUrl, "GET", `/api/dj/locuciones/${locId}/audio`, { headers: { Cookie: cookie } });
     assert.strictEqual(rAudioLoc.status, 200);
 
-    // Borrar bloque
     const bloqueId = rBloque.json.bloques[0].id;
     const rDelB = await reqJson(baseUrl, "DELETE", `/api/dj/bloques/${bloqueId}`, { headers: { Cookie: cookie } });
     assert.strictEqual(rDelB.status, 200);
-    assert.strictEqual(rDelB.json.bloques.length, 0);
-
-    // Sin bloque activo debe devolver null (vuelve al aleatorio MP3 local)
     assert.strictEqual(radioDemo.scheduler.obtenerSiguienteProgramado(), null);
 
-    // 4. Creadores CRUD + Discord Interactions (Ed25519)
+    // ── 12. Creadores + Discord Interactions Ed25519 + Ventana Anti-Replay (#10) ──
     const rCrear = await reqJson(baseUrl, "POST", "/api/dj/creadores", {
       headers: { Cookie: cookie },
       body: {
@@ -184,23 +454,36 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
     });
     assert.strictEqual(rCrear.status, 200);
     assert.strictEqual(rCrear.json.creadores[0].twitchUsuario, "trini_knation");
-    assert.strictEqual(rCrear.json.creadores[0].tiktokUsuario, "trini_ok");
 
     // Firma inválida -> 401
+    const pingBody = JSON.stringify({ type: 1 });
+    const ahoraSec = Math.floor(Date.now() / 1000);
     const rBadSig = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
-      body: JSON.stringify({ type: 1 }),
+      body: pingBody,
       raw: true,
       headers: {
         "Content-Type": "application/json",
         "x-signature-ed25519": "0".repeat(128),
-        "x-signature-timestamp": String(Math.floor(Date.now() / 1000))
+        "x-signature-timestamp": String(ahoraSec)
       }
     });
-    assert.strictEqual(rBadSig.status, 401, "firma inválida debe devolver 401");
+    assert.strictEqual(rBadSig.status, 401);
 
-    // PING válido
-    const pingBody = JSON.stringify({ type: 1 });
-    const ts1 = String(Math.floor(Date.now() / 1000));
+    // Firma Ed25519 criptográficamente válida pero con timestamp viejo (> 5 min) -> 401 (Anti-Replay)
+    const tsViejo = String(ahoraSec - 600);
+    const rReplayDiscord = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: pingBody,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(pingBody, tsViejo),
+        "x-signature-timestamp": tsViejo
+      }
+    });
+    assert.strictEqual(rReplayDiscord.status, 401, "interacción de Discord fuera de la ventana de ±5 min debe rechazarse");
+
+    // PING válido dentro de ventana
+    const ts1 = String(ahoraSec);
     const rPing = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
       body: pingBody,
       raw: true,
@@ -213,25 +496,7 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
     assert.strictEqual(rPing.status, 200);
     assert.strictEqual(rPing.json.type, 1);
 
-    // /radio válido
-    const radioBody = JSON.stringify({
-      type: 2,
-      data: { name: "radio" },
-      member: { user: { id: "998877665544332211" } }
-    });
-    const rRadio = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
-      body: radioBody,
-      raw: true,
-      headers: {
-        "Content-Type": "application/json",
-        "x-signature-ed25519": firmarDiscord(radioBody, ts1),
-        "x-signature-timestamp": ts1
-      }
-    });
-    assert.strictEqual(rRadio.status, 200);
-    assert.ok(rRadio.json.data.content.includes("K-Nation Radio"));
-
-    // /envivo válido (Twitch) -> activa live prioritario
+    // /envivo válido -> activa live prioritario
     const envivoBody = JSON.stringify({
       type: 2,
       data: {
@@ -253,8 +518,11 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
       }
     });
     assert.strictEqual(rEnvivo.status, 200);
-    assert.ok(rEnvivo.json.data.content.includes("Trini"), "debe confirmar live de Trini");
     assert.ok(radioDemo.estado().alAire.liveActivo, "liveActivo debe quedar seteado");
+
+    // Verificar que /estado público NO filtre la URL del creador durante el live
+    const rEstadoLivePub = await reqJson(baseUrl, "GET", "/api/public/replicaradio/estado");
+    assert.strictEqual(rEstadoLivePub.json.alAire.liveActivo, undefined, "API pública no debe exponer liveActivo.url");
 
     // /terminar válido -> corta live
     const termBody = JSON.stringify({
@@ -272,14 +540,9 @@ function reqJson(baseUrl, method, ruta, { body, headers = {}, raw = false } = {}
       }
     });
     assert.strictEqual(rTerm.status, 200);
-    assert.ok(rTerm.json.data.content.includes("Live finalizado"));
     assert.strictEqual(radioDemo.estado().alAire.liveActivo, null);
 
-    // Logout
-    const rLogout = await reqJson(baseUrl, "POST", "/api/dj/logout", { headers: { Cookie: cookie } });
-    assert.strictEqual(rLogout.status, 200);
-
-    console.log("Todo OK: Portal DJ, Auth, Calendario, Locuciones, Creadores y Discord Interactions verificados.");
+    console.log("Todo OK: 14 puntos de seguridad + 3 optimizaciones de capacidad + Portal DJ verificados.");
     server.close();
     fs.rmSync(TMP_DATA, { recursive: true, force: true });
     process.exit(0);

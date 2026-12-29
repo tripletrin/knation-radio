@@ -1,15 +1,13 @@
 /**
  * Servidor independiente de K-Nation Radio 24/7.
  * Expone:
- *  - GET  / y /replicaradio               -> Réplica de prueba de www.knation.com.ar con reproductor embebido
- *  - GET  /api/public/replicaradio/audio  -> Stream HTTP continuo audio/mpeg (128 kbps)
- *  - GET  /api/public/replicaradio/stream -> SSE en vivo (chat, pedidos, cola, nowPlaying, watchdog)
- *  - GET  /api/public/replicaradio/estado -> Estado actual JSON
- *  - POST /api/public/replicaradio/chat   -> Enviar mensaje al chat
- *  - POST /api/public/replicaradio/pedido -> Enviar pedido de canción
- *  - POST /api/public/replicaradio/dj     -> Acciones de Consola DJ (?dj=1)
- *  - GET  /api/public/replicaradio/pagina -> Proxy de solo lectura para prototipo PJAX
- *  - GET  /health                         -> Healthcheck para Railway
+ *  - GET  /dj                             -> Portal autenticado de cabina DJ (Fail-Closed)
+ *  - GET  /api/public/replicaradio/audio  -> Stream HTTP continuo audio/mpeg (96 kbps CBR)
+ *  - GET  /api/public/replicaradio/estado -> Estado público liviano y sanitizado (micro-cacheado para Lazy SSE)
+ *  - GET  /api/public/replicaradio/stream -> SSE público en vivo (solo al reproducir o abrir chat, tope por IP)
+ *  - POST /api/public/replicaradio/chat   -> Enviar mensaje al chat (sin links ni apodos reservados)
+ *  - POST /api/discord/interactions       -> Slash commands de creadores (Ed25519 + anti-replay ±5 min)
+ *  - GET  /health                         -> Healthcheck minimalista para Railway
  */
 require("dotenv").config();
 const fs = require("fs");
@@ -17,9 +15,17 @@ const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
 const cfg = require("./lib/config");
-const { limpiarTituloKpop } = require("./lib/util");
+const {
+  ErrorValidacion,
+  limpiarTituloKpop,
+  decodificarHeaderSeguro,
+  esBufferMp3Valido
+} = require("./lib/util");
 const radioDemo = require("./lib/radio-demo");
 const radioAuth = require("./lib/radio-auth");
+
+const MAX_ARCHIVOS_BIBLIOTECA = Math.max(20, Number(process.env.RADIO_MAX_MP3_FILES) || 500);
+const replicaDemoActiva = () => String(process.env.ENABLE_REPLICA_DEMO || "").toLowerCase() === "true";
 
 const listarBibliotecaLimpia = () => radioDemo.listarMp3Respaldo().map((x) => {
   const fmt = limpiarTituloKpop(x.nombre, "");
@@ -38,20 +44,25 @@ const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 const cacheReplicaPaginas = new Map();
 const CORS_ORIGENES = new Set([
   "https://www.knation.com.ar",
-  "https://knation.com.ar",
-  "https://knation-gestor.up.railway.app"
+  "https://knation.com.ar"
 ]);
 
+function esOrigenCorsPermitido(origin, hostActual) {
+  if (!origin) return false;
+  if (CORS_ORIGENES.has(origin) || origin === hostActual) return true;
+  const extra = String(process.env.RADIO_PUBLIC_ORIGIN || "").trim();
+  if (extra && origin === extra) return true;
+  if (process.env.NODE_ENV !== "production" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    return true;
+  }
+  return false;
+}
+
 function aplicarCors(req, res) {
-  const origin = req.headers.origin;
-  const hostActual = `${esHttps(req) ? "https" : "http"}://${req.get("host")}`;
-  if (
-    origin &&
-    (CORS_ORIGENES.has(origin) ||
-      origin === hostActual ||
-      /^https:\/\/[a-z0-9-]+\.up\.railway\.app$/i.test(origin) ||
-      /^http:\/\/localhost(:\d+)?$/.test(origin))
-  ) {
+  const origin = String(req.headers.origin || "").trim();
+  const host = req.get("host");
+  const hostActual = host ? `${esHttps(req) ? "https" : "http"}://${host}` : "";
+  if (esOrigenCorsPermitido(origin, hostActual)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
@@ -59,14 +70,18 @@ function aplicarCors(req, res) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
 
-app.use((req, res, next) => {
+app.use((_req, res, next) => {
+  res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   next();
 });
 
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, servicio: "knation-radio", ...radioDemo.estado().alAire.motor });
+  res.json({ ok: true, servicio: "knation-radio" });
 });
 
 // ── Discord Interactions Endpoint (Slash Commands: /envivo, /terminar, /radio) ──
@@ -116,33 +131,59 @@ app.get("/dj/dj.js", (_req, res) => {
   res.sendFile(path.join(PUBLICO, "dj", "dj.js"));
 });
 
-// ── Sesión y Auth del Portal DJ ──
+// ── Sesión y Auth del Portal DJ (Fail-Closed + Rate Limit + CSRF + Revocación) ──
 app.get("/api/dj/sesion", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  const configurado = radioAuth.claveEstaConfigurada();
   res.json({
     ok: true,
-    requiereClave: radioAuth.requiereClave(),
-    autenticado: radioAuth.estaAutenticado(req)
+    configurado,
+    requiereClave: true,
+    autenticado: configurado ? radioAuth.estaAutenticado(req) : false,
+    errorConfig: configurado ? "" : radioAuth.motivoBloqueoConfig()
   });
 });
 
-app.post("/api/dj/login", jsonChico, (req, res) => {
+app.post("/api/dj/login", radioAuth.exigirMismoOrigen, jsonChico, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  if (!radioAuth.claveEstaConfigurada()) {
+    return res.status(503).json({
+      error: radioAuth.motivoBloqueoConfig(),
+      requiereClave: true,
+      bloqueadoPorConfig: true
+    });
+  }
+  const ip = req.ip || req.socket?.remoteAddress || "anon";
+  const rl = radioAuth.verificarRateLimitLogin(ip);
+  if (!rl.permitido) {
+    res.setHeader("Retry-After", String(rl.reintentarSeg));
+    return res.status(429).json({
+      error: "Demasiados intentos fallidos. Esperá unos minutos antes de volver a intentar.",
+      reintentarSeg: rl.reintentarSeg
+    });
+  }
   const clave = String((req.body && req.body.clave) || "");
   if (!radioAuth.verificarClave(clave)) {
+    radioAuth.registrarIntentoLogin(ip, false);
     return res.status(401).json({ error: "Clave incorrecta." });
   }
+  radioAuth.registrarIntentoLogin(ip, true);
   res.setHeader("Set-Cookie", radioAuth.emitirCookie(esHttps(req)));
   res.json({ ok: true, autenticado: true });
 });
 
-app.post("/api/dj/logout", (req, res) => {
+app.post("/api/dj/logout", radioAuth.exigirMismoOrigen, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  radioAuth.revocarSesion(req);
   res.setHeader("Set-Cookie", radioAuth.cookieBorrada(esHttps(req)));
   res.json({ ok: true });
 });
 
 // ── API protegida del Portal DJ ──
+app.get("/api/dj/stream", radioAuth.exigirDj, (req, res) => {
+  radioDemo.conectarSseDj(req, res);
+});
+
 app.get("/api/dj/resumen", radioAuth.exigirDj, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({
@@ -159,6 +200,12 @@ app.post("/api/dj/accion", radioAuth.exigirDj, jsonChico, ah(async (req, res) =>
   res.setHeader("Cache-Control", "no-store");
   const alAire = await radioDemo.actualizarAlAire(req.body || {});
   res.json({ ok: true, alAire });
+}));
+
+app.post("/api/dj/chat", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.moderarChat(req.body || {});
+  res.json(data);
 }));
 
 // Calendario semanal
@@ -203,9 +250,9 @@ app.post(
   express.raw({ type: "*/*", limit: "20mb" }),
   ah(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    const nombre = decodeURIComponent(String(req.headers["x-nombre"] || "").trim());
+    const nombre = decodificarHeaderSeguro(req.headers["x-nombre"], "");
     const tipo = String(req.headers["x-tipo"] || "general").trim();
-    const filename = decodeURIComponent(String(req.headers["x-filename"] || "locucion.mp3").trim());
+    const filename = decodificarHeaderSeguro(req.headers["x-filename"], "locucion.mp3");
     const extension = path.extname(filename) || ".mp3";
     const data = await radioDemo.scheduler.subirLocucion({
       nombre: nombre || path.basename(filename, extension),
@@ -296,6 +343,35 @@ app.post("/api/dj/discord/registrar", radioAuth.exigirDj, ah(async (_req, res) =
   res.json(data);
 }));
 
+function guardarMp3ValidadoEnBiblioteca(rawHeaderFilename, buffer) {
+  const nombreRaw = decodificarHeaderSeguro(rawHeaderFilename, "");
+  const nombreLimpio = path.basename(nombreRaw)
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/^\.+/, "")
+    .trim()
+    .slice(0, 140);
+  if (!nombreLimpio || nombreLimpio.toLowerCase() === ".mp3" || !nombreLimpio.toLowerCase().endsWith(".mp3")) {
+    throw new ErrorValidacion("Subí un archivo .mp3 con nombre válido.", 400);
+  }
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4096) {
+    throw new ErrorValidacion("Archivo MP3 vacío o demasiado chico.", 400);
+  }
+  if (!esBufferMp3Valido(buffer)) {
+    throw new ErrorValidacion("El archivo subido no contiene audio MP3 (MPEG Layer III) válido.", 400);
+  }
+  const dirDestino = path.join(cfg.DATA_DIR, "radio-fallback");
+  fs.mkdirSync(dirDestino, { recursive: true });
+  const destino = path.join(dirDestino, nombreLimpio);
+  if (!fs.existsSync(destino)) {
+    const existentes = fs.readdirSync(dirDestino).filter((f) => f.toLowerCase().endsWith(".mp3"));
+    if (existentes.length >= MAX_ARCHIVOS_BIBLIOTECA) {
+      throw new ErrorValidacion(`Se alcanzó el límite máximo de ${MAX_ARCHIVOS_BIBLIOTECA} archivos MP3 en la biblioteca.`, 400);
+    }
+  }
+  fs.writeFileSync(destino, buffer);
+  return nombreLimpio;
+}
+
 // Biblioteca MP3 local (colchón aleatorio)
 app.get("/api/dj/biblioteca", radioAuth.exigirDj, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -306,35 +382,28 @@ app.post(
   "/api/dj/biblioteca/subir",
   radioAuth.exigirDj,
   express.raw({ type: "*/*", limit: "25mb" }),
-  (req, res) => {
+  ah(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    const nombreRaw = decodeURIComponent(String(req.headers["x-filename"] || "").trim());
-    const nombreLimpio = path.basename(nombreRaw).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim();
-    if (!nombreLimpio || !nombreLimpio.toLowerCase().endsWith(".mp3")) {
-      return res.status(400).json({ error: "Subí un archivo .mp3 válido." });
-    }
-    if (!Buffer.isBuffer(req.body) || req.body.length < 4096) {
-      return res.status(400).json({ error: "Archivo MP3 vacío o demasiado chico." });
-    }
-    const dirDestino = path.join(cfg.DATA_DIR, "radio-fallback");
-    fs.mkdirSync(dirDestino, { recursive: true });
-    fs.writeFileSync(path.join(dirDestino, nombreLimpio), req.body);
+    const nombreLimpio = guardarMp3ValidadoEnBiblioteca(req.headers["x-filename"], req.body);
     res.json({
       ok: true,
       archivo: nombreLimpio,
       bytes: req.body.length,
       archivos: listarBibliotecaLimpia()
     });
-  }
+  })
 );
 
 // ── Carga protegida de MP3 de respaldo hacia el Volume /data/radio-fallback/ ──
 app.post(
   "/api/admin/upload-mp3",
   express.raw({ type: "*/*", limit: "25mb" }),
-  (req, res) => {
+  ah(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const tokenEsperado = String(process.env.RADIO_UPLOAD_TOKEN || "").trim();
-    if (!tokenEsperado) return res.status(503).json({ error: "Carga de MP3 deshabilitada." });
+    if (!tokenEsperado || tokenEsperado.length < 16) {
+      return res.status(503).json({ error: "Carga remota de MP3 deshabilitada." });
+    }
     const authHdr = String(req.headers.authorization || "");
     const tokenRecibido = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : "";
     const a = Buffer.from(tokenEsperado);
@@ -342,35 +411,19 @@ app.post(
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       return res.status(401).json({ error: "No autorizado." });
     }
-    const nombreRaw = decodeURIComponent(String(req.headers["x-filename"] || "").trim());
-    const nombreLimpio = path.basename(nombreRaw).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim();
-    if (!nombreLimpio || !nombreLimpio.toLowerCase().endsWith(".mp3")) {
-      return res.status(400).json({ error: "Nombre de archivo .mp3 inválido." });
-    }
-    if (!Buffer.isBuffer(req.body) || req.body.length < 4096) {
-      return res.status(400).json({ error: "Archivo MP3 vacío o demasiado chico." });
-    }
-    const dirDestino = path.join(cfg.DATA_DIR, "radio-fallback");
-    fs.mkdirSync(dirDestino, { recursive: true });
-    const destino = path.join(dirDestino, nombreLimpio);
-    fs.writeFileSync(destino, req.body);
+    const nombreLimpio = guardarMp3ValidadoEnBiblioteca(req.headers["x-filename"], req.body);
     res.json({ ok: true, archivo: nombreLimpio, bytes: req.body.length });
-  }
+  })
 );
 
-app.options("/api/public/replicaradio/audio", (_req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-  res.status(204).end();
-});
-
+// ── Endpoints públicos para el widget embebido en www.knation.com.ar ──
 app.options("/api/public/replicaradio/*", (req, res) => {
   aplicarCors(req, res);
   res.status(204).end();
 });
 
 app.get("/replicaradio/radio-replica.js", (_req, res) => {
-  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Cache-Control", "public, max-age=60");
   res.sendFile(path.join(PUBLICO, "replicaradio", "radio-replica.js"));
 });
 
@@ -385,9 +438,9 @@ app.get("/api/public/replicaradio/audio", (req, res) => {
 });
 
 app.get("/api/public/replicaradio/estado", (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Cache-Control", "public, max-age=3");
   aplicarCors(req, res);
-  res.json({ ok: true, ...radioDemo.estado() });
+  res.json({ ok: true, ...radioDemo.estadoPublico() });
 });
 
 app.get("/api/public/replicaradio/stream", (req, res) => {
@@ -398,28 +451,17 @@ app.get("/api/public/replicaradio/stream", (req, res) => {
 app.post("/api/public/replicaradio/chat", jsonChico, ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   aplicarCors(req, res);
-  const ip = req.ip || req.socket.remoteAddress || "anon";
+  const ip = req.ip || req.socket?.remoteAddress || "anon";
   const msg = radioDemo.agregarMensaje(req.body || {}, ip);
   res.json({ ok: true, msg });
 }));
 
-app.post("/api/public/replicaradio/pedido", jsonChico, ah(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  aplicarCors(req, res);
-  const ip = req.ip || req.socket.remoteAddress || "anon";
-  const pedido = radioDemo.agregarPedido(req.body || {}, ip);
-  res.json({ ok: true, pedido });
-}));
-
-app.post("/api/public/replicaradio/dj", jsonChico, ah(async (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  aplicarCors(req, res);
-  const alAire = await radioDemo.actualizarAlAire(req.body || {});
-  res.json({ ok: true, alAire });
-}));
-
+// ── Modo réplica de prueba (APAGADO por defecto en producción: ENABLE_REPLICA_DEMO=false) ──
 app.get("/api/public/replicaradio/pagina", ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  if (!replicaDemoActiva()) {
+    return res.status(404).json({ error: "Modo réplica deshabilitado." });
+  }
   aplicarCors(req, res);
   const rutaRaw = String(req.query.ruta || "/").trim();
   if (!rutaRaw.startsWith("/") || rutaRaw.startsWith("//") || rutaRaw.includes("..")) {
@@ -445,6 +487,9 @@ app.get("/api/public/replicaradio/pagina", ah(async (req, res) => {
 
 app.get(["/", "/replicaradio", "/replicaradio/"], ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  if (!replicaDemoActiva()) {
+    return res.redirect(302, "https://www.knation.com.ar/");
+  }
   res.setHeader("Content-Security-Policy",
     "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; img-src * data: blob:; style-src * 'unsafe-inline'; " +
     "font-src * data:; script-src * 'unsafe-inline' 'unsafe-eval'; media-src * blob:; connect-src *; " +
@@ -464,7 +509,7 @@ app.get(["/", "/replicaradio", "/replicaradio/"], ah(async (req, res) => {
   const proto = esHttps(req) ? "https" : "http";
   const host = req.get("host");
   const origin = `${proto}://${host}`;
-  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=16`;
+  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=17`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/<head([^>]*)>/i, '<head$1><base href="https://www.knation.com.ar/">');
   } else {
@@ -483,6 +528,9 @@ app.use((err, _req, res, _next) => {
 });
 
 if (require.main === module) {
+  if (!radioAuth.claveEstaConfigurada()) {
+    console.warn(`[SEGURIDAD] ${radioAuth.motivoBloqueoConfig()}`);
+  }
   app.listen(cfg.PORT, () => {
     console.log(`📻 K-Nation Radio 24/7 escuchando en puerto ${cfg.PORT} (DATA_DIR=${cfg.DATA_DIR})`);
   });
