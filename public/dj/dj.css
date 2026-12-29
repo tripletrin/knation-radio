@@ -1139,3 +1139,53 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 .rep-table tbody tr:hover { background: rgba(255,255,255,.025); }
 .mobile-nav { grid-template-columns: repeat(6, 1fr); }
+
+/* Auto-mod del chat */
+.modal-sheet-lg { max-width: 580px; max-height: 88vh; overflow-y: auto; }
+.am-checks {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255,255,255,.025);
+  border: 1px solid var(--border, rgba(255,255,255,.07));
+}
+.am-nums {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+@media (max-width: 520px) {
+  .am-nums { grid-template-columns: 1fr; }
+}
+.am-add-row { display: flex; gap: 8px; }
+.am-add-row input { flex: 1; }
+.am-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.am-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(225, 29, 116, .14);
+  border: 1px solid rgba(225, 29, 116, .35);
+  font-size: 12px;
+}
+.am-chip button {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+  opacity: .8;
+}
+.am-chip button:hover { opacity: 1; }
+.am-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border, rgba(255,255,255,.08));
+}
+.am-section h3 { font-size: 14px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 6px; }
+.am-log { max-height: 190px; overflow-y: auto; }

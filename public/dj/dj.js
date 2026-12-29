@@ -9,6 +9,8 @@
     tabActual: "aire",
     estado: null,
     audioConfig: { fadeActivo: false, fadeSegundos: 4 },
+    moderacion: null,
+    amPalabrasDraft: [],
     calendario: { bloques: [], bloqueActivoId: null, reloj: null },
     locuciones: { locuciones: [], config: { activo: false, modo: "canciones", cadaCanciones: 4, cadaMinutos: 15 } },
     creadores: { creadores: [], discordConfig: {} },
@@ -103,6 +105,7 @@
     const data = await api("/api/dj/resumen");
     state.estado = data.estado;
     if (data.audioConfig) state.audioConfig = data.audioConfig;
+    if (data.moderacion) state.moderacion = data.moderacion;
     state.calendario = data.calendario;
     state.locuciones = data.locuciones;
     state.creadores = data.creadores;
@@ -193,6 +196,7 @@
   function renderChatDj() {
     const est = state.estado;
     const badge = $("djChatEstado");
+    const amBadge = $("djAutomodBadge");
     const btnToggle = $("btnToggleChat");
     const listaEl = $("djChatLista");
     if (!badge || !btnToggle || !listaEl) return;
@@ -201,6 +205,12 @@
     badge.textContent = pausado ? "Pausado" : "Activo";
     badge.className = `tag ${pausado ? "tag-warn" : "tag-ok"}`;
     btnToggle.textContent = pausado ? "Reanudar chat" : "Pausar chat";
+
+    if (amBadge) {
+      const amOn = !(state.moderacion && state.moderacion.config && state.moderacion.config.automodActiva === false);
+      amBadge.textContent = amOn ? "Auto-mod" : "Auto-mod off";
+      amBadge.className = `tag ${amOn ? "tag-accent" : ""}`;
+    }
 
     const mensajes = (est && Array.isArray(est.mensajes)) ? est.mensajes : [];
     if (!mensajes.length) {
@@ -219,10 +229,90 @@
           <div class="list-sub">${esc(m.texto || "")}</div>
         </div>
         <div class="list-actions">
+          ${m.tipo !== "sistema" ? `<button class="btn btn-xs btn-ghost" type="button" data-mute-chat="${m.id}" title="Borrar y silenciar usuario">Silenciar</button>` : ""}
           <button class="btn btn-xs btn-ghost" type="button" data-del-chat="${m.id}" title="Borrar mensaje">✕</button>
         </div>
       </div>
     `).join("");
+  }
+
+  function renderPalabrasChips() {
+    const cont = $("amPalabrasChips");
+    if (!cont) return;
+    const lista = state.amPalabrasDraft || [];
+    if (!lista.length) {
+      cont.innerHTML = '<span class="muted small">Sin palabras personalizadas todavía.</span>';
+      return;
+    }
+    cont.innerHTML = lista.map((p, idx) => `
+      <span class="am-chip">${esc(p)} <button type="button" data-rm-palabra="${idx}" aria-label="Quitar">✕</button></span>
+    `).join("");
+  }
+
+  function renderModeracion() {
+    const mod = state.moderacion;
+    if (!mod) return;
+    const c = mod.config || {};
+    $("amActiva").checked = c.automodActiva !== false;
+    $("amInsultos").checked = c.bloquearInsultos !== false;
+    $("amSpam").checked = c.bloquearSpam !== false;
+    $("amMayus").checked = c.bloquearMayusculas !== false;
+    $("amTelRedes").checked = Boolean(c.bloquearTelefonosRedes);
+    $("amModoLento").value = String(c.modoLentoSeg || 3);
+    $("amStrikes").value = String(c.autoSilenciarStrikes ?? 3);
+    $("amDuracion").value = String(c.duracionSilencioMin || 10);
+
+    state.amPalabrasDraft = Array.isArray(c.palabrasBloqueadas) ? [...c.palabrasBloqueadas] : [];
+    renderPalabrasChips();
+
+    const sil = Array.isArray(mod.silenciados) ? mod.silenciados : [];
+    $("amSilCount").textContent = String(sil.length);
+    $("btnAmLimpiarSil").classList.toggle("hidden", sil.length === 0);
+    const silCont = $("amSilenciadosLista");
+    if (!sil.length) {
+      silCont.innerHTML = '<div class="empty-state">No hay usuarios silenciados.</div>';
+    } else {
+      silCont.innerHTML = sil.map((s) => `
+        <div class="list-row">
+          <div class="list-main">
+            <div class="list-title">${esc(s.apodo)} <span class="tag ${s.auto ? "tag-warn" : "tag-accent"}">${s.auto ? "Auto" : "DJ"}</span></div>
+            <div class="list-sub">${esc(s.motivo)} · Quedan ${s.minutosRestantes} min</div>
+          </div>
+          <div class="list-actions">
+            <button class="btn btn-xs btn-secondary" type="button" data-unmute="${esc(s.id)}">Quitar</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    const bloq = Array.isArray(mod.bloqueos) ? mod.bloqueos : [];
+    $("amBloqCount").textContent = String(bloq.length);
+    const bloqCont = $("amBloqueosLista");
+    if (!bloq.length) {
+      bloqCont.innerHTML = '<div class="empty-state">No hubo mensajes bloqueados todavía.</div>';
+    } else {
+      bloqCont.innerHTML = bloq.map((b) => `
+        <div class="list-row">
+          <div class="list-main">
+            <div class="dj-chat-meta">
+              <span class="dj-chat-time">${esc(b.hora || "")}</span>
+              <span class="dj-chat-nick">${esc(b.apodo)}</span>
+              <span class="tag tag-warn">${esc(b.motivo)}</span>
+              ${b.silenciado ? '<span class="tag tag-live">Silenciado</span>' : ""}
+            </div>
+            <div class="list-sub">${esc(b.texto)}</div>
+          </div>
+        </div>
+      `).join("");
+    }
+    renderChatDj();
+  }
+
+  async function cargarModeracion() {
+    try {
+      state.moderacion = await api("/api/dj/chat/config");
+      renderModeracion();
+    } catch (e) { toast(e.message, "err"); }
   }
 
   function renderAudioConfig() {
@@ -258,6 +348,7 @@
   function renderTodo() {
     renderAudioConfig();
     renderAire();
+    renderModeracion();
     renderChatDj();
     renderCalendario();
     renderLocuciones();
@@ -1163,6 +1254,22 @@
     });
 
     $("djChatLista").addEventListener("click", async (ev) => {
+      const btnMute = ev.target.closest("[data-mute-chat]");
+      if (btnMute) {
+        const mensajeId = Number(btnMute.dataset.muteChat);
+        if (!confirm("¿Borrar este mensaje y silenciar al usuario en el chat?")) return;
+        try {
+          const r = await api("/api/dj/chat", {
+            method: "POST",
+            body: JSON.stringify({ accion: "silenciar_mensaje", mensajeId })
+          });
+          if (state.estado) state.estado.mensajes = r.mensajes || [];
+          if (r.moderacion) state.moderacion = r.moderacion;
+          renderModeracion();
+          toast("Usuario silenciado y mensaje eliminado");
+        } catch (e) { toast(e.message, "err"); }
+        return;
+      }
       const btn = ev.target.closest("[data-del-chat]");
       if (!btn) return;
       const mensajeId = Number(btn.dataset.delChat);
@@ -1176,6 +1283,82 @@
         toast("Mensaje eliminado");
       } catch (e) { toast(e.message, "err"); }
     });
+
+    // Auto-mod modal
+    $("btnAbrirAutomod").addEventListener("click", async () => {
+      abrirModal("modalAutomod");
+      await cargarModeracion();
+    });
+    const agregarPalabraDraft = () => {
+      const inp = $("amNuevaPalabra");
+      const partes = String(inp.value || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => x.length >= 2);
+      if (!partes.length) return;
+      for (const p of partes) {
+        if (!state.amPalabrasDraft.includes(p)) state.amPalabrasDraft.push(p);
+      }
+      inp.value = "";
+      renderPalabrasChips();
+    };
+    $("btnAmAddPalabra").addEventListener("click", agregarPalabraDraft);
+    $("amNuevaPalabra").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); agregarPalabraDraft(); }
+    });
+    $("amPalabrasChips").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rm-palabra]");
+      if (!btn) return;
+      const idx = Number(btn.dataset.rmPalabra);
+      if (Number.isInteger(idx) && idx >= 0) {
+        state.amPalabrasDraft.splice(idx, 1);
+        renderPalabrasChips();
+      }
+    });
+    $("formAutomod").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if ($("amNuevaPalabra").value.trim()) agregarPalabraDraft();
+      try {
+        state.moderacion = await api("/api/dj/chat/config", {
+          method: "PUT",
+          body: JSON.stringify({
+            automodActiva: $("amActiva").checked,
+            bloquearInsultos: $("amInsultos").checked,
+            bloquearSpam: $("amSpam").checked,
+            bloquearMayusculas: $("amMayus").checked,
+            bloquearTelefonosRedes: $("amTelRedes").checked,
+            modoLentoSeg: Number($("amModoLento").value),
+            autoSilenciarStrikes: Number($("amStrikes").value),
+            duracionSilencioMin: Number($("amDuracion").value),
+            palabrasBloqueadas: state.amPalabrasDraft
+          })
+        });
+        renderModeracion();
+        toast("Moderación automática guardada");
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("amSilenciadosLista").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-unmute]");
+      if (!btn) return;
+      try {
+        const r = await api("/api/dj/chat", {
+          method: "POST",
+          body: JSON.stringify({ accion: "quitar_silencio", muteId: btn.dataset.unmute })
+        });
+        if (r.moderacion) state.moderacion = r.moderacion;
+        renderModeracion();
+        toast("Silencio quitado");
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("btnAmLimpiarSil").addEventListener("click", async () => {
+      try {
+        const r = await api("/api/dj/chat", {
+          method: "POST",
+          body: JSON.stringify({ accion: "limpiar_silencios" })
+        });
+        if (r.moderacion) state.moderacion = r.moderacion;
+        renderModeracion();
+        toast("Silencios limpiados");
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("btnAmRefrescar").addEventListener("click", cargarModeracion);
 
     // Monitor audio
     $("btnMonitor").addEventListener("click", toggleMonitor);

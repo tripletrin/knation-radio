@@ -317,8 +317,9 @@ function abrirStreamHttp(baseUrl, ruta) {
       const rLink = await reqJson(baseUrl, "POST", "/api/public/replicaradio/chat", {
         body: { apodo: "FanStay", texto: textoConLink }
       });
-      assert.strictEqual(rLink.status, 400, `link en chat "${textoConLink}" debe bloquearse`);
+      assert.ok(rLink.status === 400 || rLink.status === 403, `link en chat "${textoConLink}" debe bloquearse`);
     }
+    radioDemo.moderacion.limpiarSilencios();
 
     const rChatOk = await reqJson(baseUrl, "POST", "/api/public/replicaradio/chat", {
       body: { apodo: "StayArg", texto: "¡Aguante Stray Kids y K-Nation!" }
@@ -719,7 +720,78 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.ok(jsTienda.includes("esperandoEstadoFresco"), "Widget tienda debe esperar estado fresco al dar Play para evitar reloj viejo (120 min)");
     assert.ok(jsTienda.includes("reproducirBienvenidaYLuegoVivo"), "Widget tienda debe soportar locución opcional Al dar Play");
 
-    console.log("Todo OK: Seguridad + Capacidad + Portal DJ + Fade + Locuciones + Cola Reordenable + Reportes SADAIC verificados.");
+    // ── 18. Moderación automática del chat (insultos, spam, mayúsculas, palabras custom, strikes y silencio) ──
+    const rAmGet = await reqJson(baseUrl, "GET", "/api/dj/chat/config", { headers: { Cookie: cookie } });
+    assert.strictEqual(rAmGet.status, 200);
+    assert.strictEqual(rAmGet.json.config.automodActiva, true);
+
+    // Configurar palabra custom y modo lento 1s para pruebas rápidas
+    const rAmPut = await reqJson(baseUrl, "PUT", "/api/dj/chat/config", {
+      headers: { Cookie: cookie },
+      body: {
+        automodActiva: true,
+        bloquearInsultos: true,
+        bloquearSpam: true,
+        bloquearMayusculas: true,
+        bloquearTelefonosRedes: true,
+        modoLentoSeg: 1,
+        autoSilenciarStrikes: 3,
+        duracionSilencioMin: 5,
+        palabrasBloqueadas: ["revendo"]
+      }
+    });
+    assert.strictEqual(rAmPut.status, 200);
+    assert.deepStrictEqual(rAmPut.json.config.palabrasBloqueadas, ["revendo"]);
+
+    // Mensaje normal con subcadena ("computadora") y grito corto K-Pop ("BTS!!!") deben pasar sin falsos positivos
+    const msgOk1 = radioDemo.agregarMensaje({ apodo: "Luli", texto: "Escuchando desde la computadora BTS!!!" }, "10.99.0.1");
+    assert.ok(msgOk1.id, "No debe haber falsos positivos en computadora ni BTS!!!");
+
+    // Insultos (con evasión de letras/números) -> bloqueado
+    assert.throws(() => radioDemo.agregarMensaje({ apodo: "Troll", texto: "sos un p3lotud0" }, "10.99.0.2"), /respeto/i);
+    // Palabra personalizada -> bloqueada (strike 2)
+    assert.throws(() => radioDemo.agregarMensaje({ apodo: "Troll", texto: "Hola revendo entradas" }, "10.99.0.2"), /no permitida/i);
+    // Spam de caracteres -> strike 3 -> auto-silencio 403!
+    assert.throws(() => radioDemo.agregarMensaje({ apodo: "Troll", texto: "aaaaaaaaaaaaaaaaaaaa" }, "10.99.0.2"), /silenciado automáticamente/i);
+    // Siguiente mensaje de esa IP aunque sea limpio -> sigue silenciado (403)
+    assert.throws(() => radioDemo.agregarMensaje({ apodo: "Troll", texto: "Hola buen día" }, "10.99.0.2"), /silenciado/i);
+
+    // Exceso de mayúsculas largo -> bloqueado
+    assert.throws(
+      () => radioDemo.agregarMensaje({ apodo: "Griton", texto: "COMPREN TODOS EN MI TIENDA QUE ESTOY GRITANDO" }, "10.99.0.3"),
+      /mayúsculas/i
+    );
+    // Teléfono / red social cuando está activado -> bloqueado
+    assert.throws(
+      () => radioDemo.agregarMensaje({ apodo: "Promo", texto: "Seguime en @mitienda_fake" }, "10.99.0.4"),
+      /redes sociales/i
+    );
+
+    // Verificar que el DJ ve silenciados y bloqueos recientes, y puede quitar silencio
+    const rAmEst = await reqJson(baseUrl, "GET", "/api/dj/chat/config", { headers: { Cookie: cookie } });
+    assert.strictEqual(rAmEst.status, 200);
+    assert.ok(rAmEst.json.silenciados.length >= 1, "Debe listar usuarios auto-silenciados");
+    assert.ok(rAmEst.json.bloqueos.length >= 3, "Debe registrar historial de bloqueos");
+    assert.strictEqual(rAmEst.json.silenciados[0].ip, undefined, "No debe exponer IPs crudas");
+
+    const muteId = rAmEst.json.silenciados[0].id;
+    const rUnmute = await reqJson(baseUrl, "POST", "/api/dj/chat", {
+      headers: { Cookie: cookie },
+      body: { accion: "quitar_silencio", muteId }
+    });
+    assert.strictEqual(rUnmute.status, 200);
+    assert.strictEqual(rUnmute.json.moderacion.silenciados.length, 0);
+
+    // Silencio manual desde /dj sobre un mensaje existente (borra mensaje + silencia IP)
+    const rMuteManual = await reqJson(baseUrl, "POST", "/api/dj/chat", {
+      headers: { Cookie: cookie },
+      body: { accion: "silenciar_mensaje", mensajeId: msgOk1.id }
+    });
+    assert.strictEqual(rMuteManual.status, 200);
+    assert.strictEqual(rMuteManual.json.moderacion.silenciados.length, 1);
+    assert.throws(() => radioDemo.agregarMensaje({ apodo: "Luli", texto: "sigo acá" }, "10.99.0.1"), /silenciado/i);
+
+    console.log("Todo OK: Seguridad + Capacidad + Portal DJ + Fade + Locuciones + Cola Reordenable + Reportes SADAIC + Auto-Mod Chat verificados.");
     server.close();
     fs.rmSync(TMP_DATA, { recursive: true, force: true });
     process.exit(0);

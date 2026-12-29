@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/dj/dj.css?v=7">
+  <link rel="stylesheet" href="/dj/dj.css?v=8">
 </head>
 <body>
   <!-- Acceso DJ (Fail-Closed: exige RADIO_DJ_PASSWORD >= 10 caracteres) -->
@@ -215,8 +215,9 @@
 
               <article class="panel panel-chat-mod">
                 <div class="panel-head">
-                  <h2>Chat en vivo <span id="djChatEstado" class="tag tag-ok">Activo</span></h2>
+                  <h2>Chat en vivo <span id="djChatEstado" class="tag tag-ok">Activo</span> <span id="djAutomodBadge" class="tag tag-accent">Auto-mod</span></h2>
                   <div class="list-actions">
+                    <button id="btnAbrirAutomod" class="btn btn-xs btn-secondary" type="button">Auto-mod</button>
                     <button id="btnToggleChat" class="btn btn-xs btn-secondary" type="button">Pausar chat</button>
                     <button id="btnLimpiarChat" class="btn btn-xs btn-ghost" type="button">Limpiar</button>
                   </div>
@@ -702,9 +703,90 @@
     </div>
   </div>
 
+  <!-- Modal Moderación Automática del Chat -->
+  <div id="modalAutomod" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet modal-sheet-lg">
+      <div class="modal-head">
+        <h2>Moderación automática del chat</h2>
+        <button class="icon-close" data-close="modalAutomod" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="formAutomod" class="stack">
+        <label class="switch-row">
+          <input id="amActiva" type="checkbox" checked>
+          <span class="switch-ui"></span>
+          <span>Activar moderación automática</span>
+        </label>
+        <div class="am-checks">
+          <label class="switch-row">
+            <input id="amInsultos" type="checkbox" checked>
+            <span class="switch-ui"></span>
+            <span>Bloquear insultos y lenguaje ofensivo</span>
+          </label>
+          <label class="switch-row">
+            <input id="amSpam" type="checkbox" checked>
+            <span class="switch-ui"></span>
+            <span>Bloquear spam y mensajes repetidos</span>
+          </label>
+          <label class="switch-row">
+            <input id="amMayus" type="checkbox" checked>
+            <span class="switch-ui"></span>
+            <span>Bloquear exceso de mayúsculas</span>
+          </label>
+          <label class="switch-row">
+            <input id="amTelRedes" type="checkbox">
+            <span class="switch-ui"></span>
+            <span>Bloquear teléfonos y redes sociales</span>
+          </label>
+        </div>
+        <div class="am-nums">
+          <div class="field">
+            <label for="amModoLento">Modo lento (seg)</label>
+            <input id="amModoLento" class="mono" type="number" min="1" max="60" value="3">
+          </div>
+          <div class="field">
+            <label for="amStrikes">Strikes p/ silenciar</label>
+            <input id="amStrikes" class="mono" type="number" min="0" max="10" value="3">
+          </div>
+          <div class="field">
+            <label for="amDuracion">Silencio (min)</label>
+            <input id="amDuracion" class="mono" type="number" min="1" max="1440" value="10">
+          </div>
+        </div>
+        <div class="field">
+          <label for="amNuevaPalabra">Palabras o frases bloqueadas</label>
+          <div class="am-add-row">
+            <input id="amNuevaPalabra" type="text" maxlength="40" placeholder="Ej. estafa, revendo, spam...">
+            <button id="btnAmAddPalabra" class="btn btn-secondary btn-sm" type="button">+ Agregar</button>
+          </div>
+          <div id="amPalabrasChips" class="am-chips"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="modalAutomod">Cerrar</button>
+          <button type="submit" class="btn btn-primary">Guardar reglas</button>
+        </div>
+      </form>
+
+      <div class="am-section">
+        <div class="panel-head">
+          <h3>Silenciados activos <span id="amSilCount" class="count-badge">0</span></h3>
+          <button id="btnAmLimpiarSil" class="btn btn-xs btn-ghost hidden" type="button">Quitar todos</button>
+        </div>
+        <div id="amSilenciadosLista" class="clean-list compact"></div>
+      </div>
+
+      <div class="am-section">
+        <div class="panel-head">
+          <h3>Últimos mensajes bloqueados <span id="amBloqCount" class="count-badge">0</span></h3>
+          <button id="btnAmRefrescar" class="btn btn-xs btn-ghost" type="button">Actualizar</button>
+        </div>
+        <div id="amBloqueosLista" class="clean-list compact am-log"></div>
+      </div>
+    </div>
+  </div>
+
   <audio id="audioMonitor" preload="none"></audio>
   <audio id="audioPreview" preload="none"></audio>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/dj/dj.js?v=7" defer></script>
+  <script src="/dj/dj.js?v=8" defer></script>
 </body>
 </html>

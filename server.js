@@ -190,6 +190,7 @@ app.get("/api/dj/resumen", radioAuth.exigirDj, (_req, res) => {
     ok: true,
     estado: radioDemo.estado(),
     audioConfig: radioDemo.obtenerConfigAudio(),
+    moderacion: radioDemo.moderacion.estadoModeracion(),
     calendario: radioDemo.scheduler.listarBloques(),
     locuciones: radioDemo.scheduler.listarLocuciones(),
     creadores: radioDemo.discord.listarCreadores(),
@@ -219,6 +220,17 @@ app.post("/api/dj/chat", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
   const data = radioDemo.moderarChat(req.body || {});
   res.json(data);
 }));
+
+app.get("/api/dj/chat/config", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, ...radioDemo.moderacion.estadoModeracion() });
+});
+
+app.put("/api/dj/chat/config", radioAuth.exigirDj, jsonChico, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.moderacion.actualizarConfigChat(req.body || {});
+  res.json({ ok: true, ...data });
+});
 
 // Reportes de audiencia y planilla musical (SADAIC)
 app.get("/api/dj/reportes", radioAuth.exigirDj, (req, res) => {
