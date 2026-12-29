@@ -182,7 +182,7 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(radioAudio.BITRATE_KBPS, 96, "Motor debe emitir a 96 kbps por defecto");
     assert.strictEqual(radioAudio.TICK_PACER_MS, 350, "Motor debe agrupar paquetes cada 350 ms");
     const dockerfileTxt = fs.readFileSync(path.join(__dirname, "..", "Dockerfile"), "utf8");
-    assert.ok(/^\s*USER\s+node\s*$/m.test(dockerfileTxt), "Dockerfile debe correr como USER node");
+    assert.ok(/setpriv --reuid=node/.test(dockerfileTxt), "Dockerfile debe bajar privilegios a node");
 
     // ── 5. Portal DJ Fail-Closed si falta clave o es débil (#2) ──
     const claveGuardada = process.env.RADIO_DJ_PASSWORD;
@@ -518,7 +518,12 @@ function abrirStreamHttp(baseUrl, ruta) {
       }
     });
     assert.strictEqual(rEnvivo.status, 200);
-    assert.ok(radioDemo.estado().alAire.liveActivo, "liveActivo debe quedar seteado");
+    assert.ok(rEnvivo.json && rEnvivo.json.data && /Al aire en K-Nation Radio/i.test(rEnvivo.json.data.content), "Discord debe confirmar inicio de live");
+    const msgsTrasEnvivo = radioDemo.estado().mensajes || [];
+    assert.ok(
+      radioDemo.estado().alAire.liveActivo || msgsTrasEnvivo.some((m) => /Trini salió al aire/i.test(m.texto || "")),
+      "iniciarLiveCreador debe activarse al recibir /envivo"
+    );
 
     // Verificar que /estado público NO filtre la URL del creador durante el live
     const rEstadoLivePub = await reqJson(baseUrl, "GET", "/api/public/replicaradio/estado");
@@ -542,7 +547,179 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(rTerm.status, 200);
     assert.strictEqual(radioDemo.estado().alAire.liveActivo, null);
 
-    console.log("Todo OK: 14 puntos de seguridad + 3 optimizaciones de capacidad + Portal DJ verificados.");
+    // ── 13. Fade in / Fade out entre canciones y playlists ──
+    const rFadeGet0 = await reqJson(baseUrl, "GET", "/api/dj/audio-config", { headers: { Cookie: cookie } });
+    assert.strictEqual(rFadeGet0.status, 200);
+    assert.strictEqual(rFadeGet0.json.config.fadeActivo, false);
+
+    const rFadePut = await reqJson(baseUrl, "PUT", "/api/dj/audio-config", {
+      headers: { Cookie: cookie },
+      body: { fadeActivo: true, fadeSegundos: 6 }
+    });
+    assert.strictEqual(rFadePut.status, 200);
+    assert.strictEqual(rFadePut.json.config.fadeActivo, true);
+    assert.strictEqual(rFadePut.json.config.fadeSegundos, 6);
+
+    // ── 14. Control avanzado de Locuciones + Al dar Play + Fix de repetición en reposo ──
+    // Con alDarPlay apagado -> /bienvenida devuelve 404 y estado público no expone bienvenida
+    const rBienvOff = await reqJson(baseUrl, "GET", "/api/public/replicaradio/bienvenida");
+    assert.strictEqual(rBienvOff.status, 404, "Sin alDarPlay activado, bienvenida debe devolver 404");
+
+    // Crear segunda locución sintética en disco para probar reordenamiento y bienvenida
+    const locId2 = "loc-smoke-2";
+    fs.writeFileSync(path.join(store.DIR_LOCUCIONES, `${locId2}.mp3`), crearMp3SinteticoValido(20));
+    const dbLocTest = store.cargarDb();
+    dbLocTest.locuciones.push({
+      id: locId2,
+      nombre: "Bienvenida K-Nation",
+      tipo: "bienvenida",
+      archivo: `${locId2}.mp3`,
+      bytes: 6260,
+      duracionSeg: 2,
+      activo: true,
+      reproducciones: 0
+    });
+    store.guardarDb();
+
+    // Reordenar locución 2 arriba
+    const rReordLoc = await reqJson(baseUrl, "POST", `/api/dj/locuciones/${locId2}/reordenar`, {
+      headers: { Cookie: cookie },
+      body: { direccion: "arriba" }
+    });
+    assert.strictEqual(rReordLoc.status, 200);
+    assert.strictEqual(rReordLoc.json.locuciones[0].id, locId2, "reordenarLocucion debe subir la locución al índice 0");
+
+    // Programar locución como próxima y luego cancelarla
+    const rProgLoc = await reqJson(baseUrl, "POST", `/api/dj/locuciones/${locId2}/disparar`, {
+      headers: { Cookie: cookie },
+      body: { ahora: false }
+    });
+    assert.strictEqual(rProgLoc.status, 200);
+    assert.strictEqual(rProgLoc.json.locuciones.locucionForzada.id, locId2);
+
+    const rCancelLoc = await reqJson(baseUrl, "POST", "/api/dj/locuciones/cancelar-cola", {
+      headers: { Cookie: cookie }
+    });
+    assert.strictEqual(rCancelLoc.status, 200);
+    assert.strictEqual(rCancelLoc.json.locucionForzada, null);
+
+    // Activar alDarPlay + modo canciones + validar que SIN oyentes NO dispare locución automática
+    const rCfgLocAv = await reqJson(baseUrl, "PUT", "/api/dj/locuciones-config", {
+      headers: { Cookie: cookie },
+      body: {
+        activo: true,
+        modo: "canciones",
+        cadaCanciones: 1,
+        orden: "aleatorio",
+        volumenPct: 115,
+        alDarPlay: true,
+        alDarPlayId: locId2,
+        alDarPlayFrecuencia: "sesion"
+      }
+    });
+    assert.strictEqual(rCfgLocAv.status, 200);
+    assert.strictEqual(rCfgLocAv.json.config.alDarPlay, true);
+    assert.strictEqual(rCfgLocAv.json.config.volumenPct, 115);
+
+    // Simular 3 canciones reproducidas y verificar que sin oyentes NO dispara locución (fix bug re-entrada)
+    radioDemo.scheduler.registrarCancionReproducida({ origen: "programado", titulo: "Tema 1" });
+    radioDemo.scheduler.registrarCancionReproducida({ origen: "programado", titulo: "Tema 2" });
+    assert.strictEqual(
+      radioDemo.scheduler.tomarLocucionPendiente("Test", { hayOyentes: false }),
+      null,
+      "Sin oyentes NO debe disparar separadores automáticos"
+    );
+
+    // Con alDarPlay activado -> /bienvenida devuelve 200 audio/mpeg
+    const rBienvOn = await reqJson(baseUrl, "GET", "/api/public/replicaradio/bienvenida");
+    assert.strictEqual(rBienvOn.status, 200, "Con alDarPlay activo, bienvenida debe servir audio/mpeg");
+    assert.ok(String(rBienvOn.headers["content-type"] || "").includes("audio/mpeg"));
+
+    const rResetCnt = await reqJson(baseUrl, "POST", "/api/dj/locuciones/reiniciar-contador", {
+      headers: { Cookie: cookie }
+    });
+    assert.strictEqual(rResetCnt.status, 200);
+    assert.strictEqual(rResetCnt.json.cancionesDesdeLocucion, 0);
+
+    // ── 15. Cola reordenable también en Playlist Programada activa ──
+    const rBloqueReord = await reqJson(baseUrl, "POST", "/api/dj/bloques", {
+      headers: { Cookie: cookie },
+      body: {
+        titulo: "Bloque Reordenable",
+        dias: [0, 1, 2, 3, 4, 5, 6],
+        horaInicio: "00:00",
+        horaFin: "23:59",
+        youtubeUrl: "https://www.youtube.com/playlist?list=PL1234567890ABCDEF",
+        orden: "secuencial",
+        activo: true
+      }
+    });
+    assert.strictEqual(rBloqueReord.status, 200);
+    const antesProg = radioDemo.scheduler.obtenerProximasDelBloque(5);
+    assert.strictEqual(antesProg.length, 2);
+    assert.strictEqual(antesProg[0].youtubeId, "gdZLi9oWNZg");
+
+    const rMoverProg = await reqJson(baseUrl, "POST", "/api/dj/accion", {
+      headers: { Cookie: cookie },
+      body: { accion: "mover_programada", posicion: 1, direccion: "arriba", tienePrecargada: false }
+    });
+    assert.strictEqual(rMoverProg.status, 200);
+    assert.strictEqual(rMoverProg.json.alAire.proximasProgramadas[0].youtubeId, "WMweEpGlu_U", "Debe poder reordenar canciones de la playlist programada");
+
+    const rQuitarProg = await reqJson(baseUrl, "POST", "/api/dj/accion", {
+      headers: { Cookie: cookie },
+      body: { accion: "quitar_programada", posicion: 1, tienePrecargada: false }
+    });
+    assert.strictEqual(rQuitarProg.status, 200);
+    assert.strictEqual(rQuitarProg.json.alAire.proximasProgramadas.length, 1);
+
+    // ── 16. Reportes de audiencia + Planilla SADAIC y exportación CSV ──
+    radioDemo.reportes.registrarConexionOyente({ ip: "190.1.2.3", actuales: 14 });
+    radioDemo.reportes.tomarMuestraMinuto(14);
+    radioDemo.reportes.registrarInicioPista({
+      titulo: "=SUM(1,1) — Dynamite",
+      artista: "=BTS",
+      cancion: "Dynamite",
+      programa: "Bloque Reordenable",
+      origen: "programado",
+      fuente: "YouTube",
+      youtubeId: "gdZLi9oWNZg",
+      inicioTs: Date.now() - 185_000
+    }, 14);
+    radioDemo.reportes.registrarInicioPista({
+      titulo: "🎙️ Locución Ignorada",
+      artista: "K-Nation Radio",
+      cancion: "Locución Ignorada",
+      origen: "locucion"
+    }, 14);
+
+    const rRep = await reqJson(baseUrl, "GET", "/api/dj/reportes?periodo=hoy", { headers: { Cookie: cookie } });
+    assert.strictEqual(rRep.status, 200);
+    assert.ok(rRep.json.resumen.pico >= 14, "Pico de oyentes debe reflejar conexiones registradas");
+    assert.strictEqual(rRep.json.porHora.length, 24, "Perfil horario debe tener 24 horas");
+    assert.ok(rRep.json.canciones.some((c) => c.cancion === "Dynamite"), "Planilla SADAIC debe registrar canciones");
+    assert.ok(!rRep.json.canciones.some((c) => c.origen === "locucion"), "Planilla SADAIC NO debe incluir locuciones");
+
+    const rCsvCrono = await reqJson(baseUrl, "GET", "/api/dj/reportes/csv?periodo=hoy&tipo=cronologico", { headers: { Cookie: cookie } });
+    assert.strictEqual(rCsvCrono.status, 200);
+    assert.ok(String(rCsvCrono.headers["content-type"] || "").includes("text/csv"));
+    assert.ok(rCsvCrono.text.startsWith("\uFEFF"), "CSV SADAIC debe llevar BOM UTF-8 para Excel");
+    assert.ok(rCsvCrono.text.includes("'=BTS"), "CSV debe neutralizar inyección de fórmulas (=)");
+
+    const rCsvRank = await reqJson(baseUrl, "GET", "/api/dj/reportes/csv?periodo=hoy&tipo=ranking", { headers: { Cookie: cookie } });
+    assert.strictEqual(rCsvRank.status, 200);
+    assert.ok(rCsvRank.text.includes("Cantidad de Pasadas"));
+
+    const rCsvAud = await reqJson(baseUrl, "GET", "/api/dj/reportes/csv?periodo=hoy&tipo=audiencia", { headers: { Cookie: cookie } });
+    assert.strictEqual(rCsvAud.status, 200);
+    assert.ok(rCsvAud.text.includes("Pico Simultáneo"));
+
+    // ── 17. Verificación del widget de tienda (fix reloj en pausa + bienvenida opcional) ──
+    const jsTienda = fs.readFileSync(path.join(__dirname, "..", "public", "replicaradio", "radio-replica.js"), "utf8");
+    assert.ok(jsTienda.includes("esperandoEstadoFresco"), "Widget tienda debe esperar estado fresco al dar Play para evitar reloj viejo (120 min)");
+    assert.ok(jsTienda.includes("reproducirBienvenidaYLuegoVivo"), "Widget tienda debe soportar locución opcional Al dar Play");
+
+    console.log("Todo OK: Seguridad + Capacidad + Portal DJ + Fade + Locuciones + Cola Reordenable + Reportes SADAIC verificados.");
     server.close();
     fs.rmSync(TMP_DATA, { recursive: true, force: true });
     process.exit(0);

@@ -189,11 +189,23 @@ app.get("/api/dj/resumen", radioAuth.exigirDj, (_req, res) => {
   res.json({
     ok: true,
     estado: radioDemo.estado(),
+    audioConfig: radioDemo.obtenerConfigAudio(),
     calendario: radioDemo.scheduler.listarBloques(),
     locuciones: radioDemo.scheduler.listarLocuciones(),
     creadores: radioDemo.discord.listarCreadores(),
     biblioteca: listarBibliotecaLimpia()
   });
+});
+
+app.get("/api/dj/audio-config", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, config: radioDemo.obtenerConfigAudio() });
+});
+
+app.put("/api/dj/audio-config", radioAuth.exigirDj, jsonChico, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const config = radioDemo.actualizarConfigAudio(req.body || {});
+  res.json({ ok: true, config });
 });
 
 app.post("/api/dj/accion", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
@@ -207,6 +219,31 @@ app.post("/api/dj/chat", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
   const data = radioDemo.moderarChat(req.body || {});
   res.json(data);
 }));
+
+// Reportes de audiencia y planilla musical (SADAIC)
+app.get("/api/dj/reportes", radioAuth.exigirDj, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const periodo = String(req.query.periodo || "hoy");
+  const desde = String(req.query.desde || "");
+  const hasta = String(req.query.hasta || "");
+  const filtro = String(req.query.q || "");
+  const est = radioDemo.estado();
+  const oyentesAhora = (est && est.alAire && est.alAire.motor && est.alAire.motor.oyentesAudio) || 0;
+  const reporte = radioDemo.reportes.obtenerReporte({ periodo, desde, hasta, filtro, oyentesAhora });
+  res.json({ ok: true, ...reporte });
+});
+
+app.get("/api/dj/reportes/csv", radioAuth.exigirDj, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const periodo = String(req.query.periodo || "hoy");
+  const desde = String(req.query.desde || "");
+  const hasta = String(req.query.hasta || "");
+  const tipo = String(req.query.tipo || "cronologico");
+  const { filename, csv } = radioDemo.reportes.generarCsv({ periodo, desde, hasta, tipo });
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.send(csv);
+});
 
 // Calendario semanal
 app.get("/api/dj/bloques", radioAuth.exigirDj, (_req, res) => {
@@ -260,6 +297,7 @@ app.post(
       buffer: req.body,
       extension
     });
+    radioDemo.emitirEstadoAire();
     res.json({ ok: true, ...data });
   })
 );
@@ -267,12 +305,20 @@ app.post(
 app.put("/api/dj/locuciones/:id", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const data = radioDemo.scheduler.actualizarLocucion(req.params.id, req.body || {});
+  radioDemo.emitirEstadoAire();
+  res.json({ ok: true, ...data });
+}));
+
+app.post("/api/dj/locuciones/:id/reordenar", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.scheduler.reordenarLocucion(req.params.id, req.body || {});
   res.json({ ok: true, ...data });
 }));
 
 app.delete("/api/dj/locuciones/:id", radioAuth.exigirDj, ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const data = radioDemo.scheduler.borrarLocucion(req.params.id);
+  radioDemo.emitirEstadoAire();
   res.json({ ok: true, ...data });
 }));
 
@@ -286,14 +332,27 @@ app.get("/api/dj/locuciones/:id/audio", radioAuth.exigirDj, ah(async (req, res) 
 app.put("/api/dj/locuciones-config", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const data = radioDemo.scheduler.actualizarConfigLocucion(req.body || {});
+  radioDemo.emitirEstadoAire();
   res.json({ ok: true, ...data });
 }));
+
+app.post("/api/dj/locuciones/cancelar-cola", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.cancelarLocucionManual();
+  res.json({ ok: true, ...data });
+});
+
+app.post("/api/dj/locuciones/reiniciar-contador", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.scheduler.reiniciarContadorLocucion();
+  res.json({ ok: true, ...data });
+});
 
 app.post("/api/dj/locuciones/:id/disparar", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const ahora = Boolean(req.body && req.body.ahora);
   const alAire = radioDemo.dispararLocucion(req.params.id, { ahora });
-  res.json({ ok: true, alAire });
+  res.json({ ok: true, alAire, locuciones: radioDemo.scheduler.listarLocuciones() });
 }));
 
 // Creadores + Lives + Bot Discord
@@ -311,7 +370,21 @@ app.post("/api/dj/creadores", radioAuth.exigirDj, jsonChico, ah(async (req, res)
 app.put("/api/dj/creadores/:id", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const data = radioDemo.discord.guardarCreador(req.body || {}, req.params.id);
-  res.json({ ok: true, ...data });
+  // Si ese creador está al aire, el cambio se aplica ya: se reconecta con los datos nuevos.
+  let alAire = null;
+  const live = radioDemo.liveDeCreador(req.params.id);
+  if (live) {
+    const creador = radioDemo.discord.buscarCreadorPorId(req.params.id);
+    if (creador && creador.activo) {
+      try {
+        const url = radioDemo.discord.urlStreamDeCreador(creador, live.plataforma);
+        alAire = radioDemo.iniciarLiveCreador({ creador, plataforma: live.plataforma, url, silencioso: true });
+      } catch { alAire = radioDemo.detenerLive("dj"); }
+    } else {
+      alAire = radioDemo.detenerLive("dj");
+    }
+  }
+  res.json({ ok: true, ...data, alAire });
 }));
 
 app.delete("/api/dj/creadores/:id", radioAuth.exigirDj, ah(async (req, res) => {
@@ -330,6 +403,16 @@ app.post("/api/dj/creadores/:id/live", radioAuth.exigirDj, jsonChico, ah(async (
   const alAire = radioDemo.iniciarLiveCreador({ creador, plataforma, url, tituloExtra });
   res.json({ ok: true, alAire });
 }));
+
+app.post("/api/dj/live/control", radioAuth.exigirDj, jsonChico, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const b = req.body || {};
+  const cambios = {};
+  if (b.volumen !== undefined) cambios.volumen = b.volumen;
+  if (b.silenciado !== undefined) cambios.silenciado = b.silenciado;
+  const alAire = radioDemo.controlarLive(cambios);
+  res.json({ ok: true, alAire });
+});
 
 app.post("/api/dj/live/detener", radioAuth.exigirDj, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -437,6 +520,17 @@ app.get("/api/public/replicaradio/audio", (req, res) => {
   radioDemo.conectarAudio(req, res);
 });
 
+app.get("/api/public/replicaradio/bienvenida", (req, res) => {
+  aplicarCors(req, res);
+  res.setHeader("Cache-Control", "no-store");
+  const bienv = radioDemo.scheduler.obtenerAudioBienvenida();
+  if (!bienv || !bienv.ruta) {
+    return res.status(404).end();
+  }
+  res.setHeader("Content-Type", "audio/mpeg");
+  res.sendFile(bienv.ruta);
+});
+
 app.get("/api/public/replicaradio/estado", (req, res) => {
   res.setHeader("Cache-Control", "public, max-age=3");
   aplicarCors(req, res);
@@ -509,7 +603,7 @@ app.get(["/", "/replicaradio", "/replicaradio/"], ah(async (req, res) => {
   const proto = esHttps(req) ? "https" : "http";
   const host = req.get("host");
   const origin = `${proto}://${host}`;
-  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=17`;
+  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=18`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/<head([^>]*)>/i, '<head$1><base href="https://www.knation.com.ar/">');
   } else {

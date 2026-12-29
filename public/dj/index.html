@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/dj/dj.css?v=5">
+  <link rel="stylesheet" href="/dj/dj.css?v=7">
 </head>
 <body>
   <!-- Acceso DJ (Fail-Closed: exige RADIO_DJ_PASSWORD >= 10 caracteres) -->
@@ -70,6 +70,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
           <span>Biblioteca</span>
         </button>
+        <button class="nav-item" data-tab="reportes" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Reportes</span>
+        </button>
       </nav>
 
       <div class="sidebar-foot">
@@ -111,7 +115,12 @@
             <span id="liveBannerSub" class="muted">Audio directo</span>
           </div>
         </div>
-        <button id="btnCortarLive" class="btn btn-danger btn-sm" type="button">Cortar live</button>
+        <div class="live-controls">
+          <button id="btnLiveMute" class="btn btn-ghost btn-sm" type="button">Silenciar</button>
+          <input id="liveVol" class="live-vol" type="range" min="0" max="150" step="5" value="100" aria-label="Volumen del live">
+          <span id="liveVolTxt" class="live-vol-txt">100%</span>
+          <button id="btnCortarLive" class="btn btn-danger btn-sm" type="button">Cortar live</button>
+        </div>
       </div>
 
       <!-- Barra mini persistente "Sonando ahora" (visible en otras pestañas) -->
@@ -180,6 +189,17 @@
                     <button id="btnEncolar" type="button" class="btn btn-secondary">Sumar a cola</button>
                   </div>
                 </form>
+                <div class="fade-bar">
+                  <label class="switch-row">
+                    <input id="fadeActivoAire" type="checkbox">
+                    <span class="switch-ui"></span>
+                    <span>Fade in / Fade out entre canciones</span>
+                  </label>
+                  <div class="fade-seg-wrap">
+                    <input id="fadeSegAire" class="mono fade-seg-inp" type="number" min="1" max="15" step="0.5" value="4" aria-label="Segundos de fade">
+                    <span class="muted small">seg</span>
+                  </div>
+                </div>
               </article>
             </div>
 
@@ -217,7 +237,21 @@
             <button id="btnNuevoBloque" class="btn btn-primary btn-sm" type="button">+ Nuevo bloque</button>
           </div>
 
-          <!-- Filtro rápido de días (útil en mobile y vista enfocada) -->
+          <div class="panel fade-bar-panel">
+            <div class="fade-bar inline">
+              <label class="switch-row">
+                <input id="fadeActivoCal" type="checkbox">
+                <span class="switch-ui"></span>
+                <span>Fade in / Fade out en canciones y playlists</span>
+              </label>
+              <div class="fade-seg-wrap">
+                <input id="fadeSegCal" class="mono fade-seg-inp" type="number" min="1" max="15" step="0.5" value="4" aria-label="Segundos de fade">
+                <span class="muted small">seg</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Filtro rápido de días -->
           <div class="day-bar" id="filtroDias">
             <button class="day-pill active" data-dia="todos" type="button">Semana completa</button>
             <button class="day-pill" data-dia="1" type="button">Lun</button>
@@ -237,7 +271,7 @@
           <div class="view-head">
             <div>
               <h1>Locuciones y separadores</h1>
-              <p class="muted">Audios de la radio que suenan automáticamente entre canciones o al abrir un bloque.</p>
+              <p class="muted">Control de rotación en vivo, intros de bloque y bienvenida al dar Play.</p>
             </div>
             <button id="btnAbrirSubirLoc" class="btn btn-primary btn-sm" type="button">+ Subir audio</button>
           </div>
@@ -245,9 +279,9 @@
           <div class="grid-two">
             <article class="panel">
               <div class="panel-head">
-                <h2>Rotación automática</h2>
+                <h2>Rotación en la transmisión</h2>
+                <span id="locEstadoProxima" class="tag">Cargando...</span>
               </div>
-              <p class="muted small">Los separadores de tipo <strong>General</strong> se intercalan sin cortar temas.</p>
               <form id="formConfigLoc" class="stack">
                 <label class="switch-row">
                   <input id="locCfgActivo" type="checkbox">
@@ -260,24 +294,75 @@
                     <select id="locCfgModo">
                       <option value="canciones">Cada X canciones</option>
                       <option value="minutos">Cada X minutos</option>
+                      <option value="manual">Solo manual</option>
                     </select>
                   </div>
-                  <div class="field">
-                    <label id="locCfgValorLabel" for="locCfgValor">Cantidad</label>
+                  <div class="field" id="locCfgValorWrap">
+                    <label id="locCfgValorLabel" for="locCfgValor">Canciones</label>
                     <input id="locCfgValor" type="number" min="1" max="180" value="4">
                   </div>
                 </div>
-                <button type="submit" class="btn btn-secondary">Guardar frecuencia</button>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="locCfgOrden">Orden</label>
+                    <select id="locCfgOrden">
+                      <option value="secuencial">En orden de lista</option>
+                      <option value="aleatorio">Aleatorio</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="locCfgVol">Volumen (<span id="locCfgVolTxt" class="mono">100%</span>)</label>
+                    <input id="locCfgVol" class="live-vol" style="width:100%" type="range" min="50" max="150" step="5" value="100">
+                  </div>
+                </div>
+                <label class="switch-row">
+                  <input id="locCfgNoRepetir" type="checkbox" checked>
+                  <span class="switch-ui"></span>
+                  <span>Evitar repetir la misma seguida</span>
+                </label>
+                <div class="btn-group">
+                  <button type="submit" class="btn btn-primary">Guardar reglas</button>
+                  <button id="btnLocReiniciar" type="button" class="btn btn-ghost">Reiniciar contador</button>
+                  <button id="btnLocCancelarCola" type="button" class="btn btn-danger hidden">Cancelar próxima</button>
+                </div>
               </form>
             </article>
 
             <article class="panel">
               <div class="panel-head">
-                <h2>Audios cargados <span id="locCount" class="count-badge">0</span></h2>
+                <h2>Al dar Play en la tienda</h2>
+                <span id="locPlayBadge" class="tag">Apagado</span>
               </div>
-              <div id="locucionesLista" class="clean-list"></div>
+              <form id="formConfigPlayLoc" class="stack">
+                <label class="switch-row">
+                  <input id="locPlayActivo" type="checkbox">
+                  <span class="switch-ui"></span>
+                  <span>Sonar locución cuando el oyente toca Play</span>
+                </label>
+                <div class="field">
+                  <label for="locPlayAudioId">Audio a reproducir</label>
+                  <select id="locPlayAudioId">
+                    <option value="">Rotar automáticamente</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="locPlayFreq">Frecuencia</label>
+                  <select id="locPlayFreq">
+                    <option value="siempre">Cada vez que da Play</option>
+                    <option value="sesion">Una vez por visita</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-secondary">Guardar bienvenida</button>
+              </form>
             </article>
           </div>
+
+          <article class="panel" style="margin-top: 16px;">
+            <div class="panel-head">
+              <h2>Audios cargados <span id="locCount" class="count-badge">0</span></h2>
+            </div>
+            <div id="locucionesLista" class="clean-list"></div>
+          </article>
         </section>
 
         <!-- ==================== TAB 4: CREADORES ==================== -->
@@ -335,6 +420,78 @@
             <div id="bibliotecaLista" class="clean-list compact"></div>
           </article>
         </section>
+
+        <!-- ==================== TAB 6: REPORTES Y SADAIC ==================== -->
+        <section id="tab-reportes" class="view">
+          <div class="view-head">
+            <div>
+              <h1>Reportes y SADAIC</h1>
+              <p class="muted">Audiencia por hora, día o semana y planilla completa de obras musicales emitidas.</p>
+            </div>
+            <div class="head-actions">
+              <button id="btnRepRefrescar" class="btn btn-secondary btn-sm" type="button">Actualizar</button>
+            </div>
+          </div>
+
+          <div class="rep-toolbar">
+            <div class="day-bar" id="repPeriodos" style="margin-bottom:0">
+              <button class="day-pill active" data-periodo="hoy" type="button">Hoy</button>
+              <button class="day-pill" data-periodo="ayer" type="button">Ayer</button>
+              <button class="day-pill" data-periodo="7d" type="button">7 días</button>
+              <button class="day-pill" data-periodo="30d" type="button">30 días</button>
+              <button class="day-pill" data-periodo="mes" type="button">Este mes</button>
+            </div>
+            <div class="rep-dates">
+              <input id="repDesde" type="date" aria-label="Desde">
+              <span class="muted">a</span>
+              <input id="repHasta" type="date" aria-label="Hasta">
+              <button id="btnRepRango" class="btn btn-xs btn-secondary" type="button">Ver rango</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="repKpis">
+            <div class="kpi-card"><span class="kpi-lbl">Oyentes ahora</span><strong id="kpiAhora" class="kpi-val mono">0</strong></div>
+            <div class="kpi-card"><span class="kpi-lbl">Pico simultáneo</span><strong id="kpiPico" class="kpi-val mono">0</strong></div>
+            <div class="kpi-card"><span class="kpi-lbl">Promedio</span><strong id="kpiProm" class="kpi-val mono">0</strong></div>
+            <div class="kpi-card"><span class="kpi-lbl">Conexiones</span><strong id="kpiConn" class="kpi-val mono">0</strong></div>
+            <div class="kpi-card"><span class="kpi-lbl">Temas emitidos</span><strong id="kpiTemas" class="kpi-val mono">0</strong></div>
+            <div class="kpi-card"><span class="kpi-lbl">Horas de música</span><strong id="kpiHoras" class="kpi-val mono">0h</strong></div>
+          </div>
+
+          <article class="panel" style="margin-bottom: 16px;">
+            <div class="panel-head">
+              <h2 id="repChartTitulo">Audiencia</h2>
+              <div class="list-actions">
+                <button id="btnChartHora" class="btn btn-xs btn-primary" type="button">Por hora</button>
+                <button id="btnChartDia" class="btn btn-xs btn-ghost" type="button">Por día</button>
+                <button id="btnCsvAudiencia" class="btn btn-xs btn-secondary" type="button">CSV Audiencia</button>
+              </div>
+            </div>
+            <div id="repChart" class="rep-chart"></div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h2>Planilla musical SADAIC <span id="repCancionesCount" class="count-badge">0</span></h2>
+              <div class="list-actions">
+                <button id="btnSadaicCrono" class="btn btn-xs btn-primary" type="button">Cronológico</button>
+                <button id="btnSadaicRank" class="btn btn-xs btn-ghost" type="button">Ranking</button>
+                <button id="btnCsvSadaic" class="btn btn-xs btn-secondary" type="button">CSV SADAIC</button>
+                <button id="btnCsvRanking" class="btn btn-xs btn-ghost" type="button">CSV Ranking</button>
+              </div>
+            </div>
+            <div class="search-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="repFiltro" type="search" placeholder="Filtrar por intérprete, canción o programa...">
+            </div>
+            <div class="rep-table-wrap">
+              <table class="rep-table" id="repTabla">
+                <thead id="repTablaHead"></thead>
+                <tbody id="repTablaBody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
       </main>
     </div>
 
@@ -359,6 +516,10 @@
       <button class="mnav-item" data-tab="biblioteca" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
         <span>MP3</span>
+      </button>
+      <button class="mnav-item" data-tab="reportes" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span>Datos</span>
       </button>
     </nav>
   </div>
@@ -449,6 +610,7 @@
           <select id="locTipo">
             <option value="general">Separador general</option>
             <option value="intro">Intro de playlist / bloque</option>
+            <option value="bienvenida">Al dar Play (bienvenida)</option>
           </select>
         </div>
         <div class="field">
@@ -461,6 +623,40 @@
         <div class="modal-foot">
           <button type="button" class="btn btn-ghost" data-close="modalLocucion">Cancelar</button>
           <button id="btnSubirLoc" type="submit" class="btn btn-primary">Subir y normalizar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Editar Locución -->
+  <div id="modalEditLoc" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2>Editar locución</h2>
+        <button class="icon-close" data-close="modalEditLoc" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="formEditLoc" class="stack">
+        <input type="hidden" id="editLocId">
+        <div class="field">
+          <label for="editLocNombre">Nombre</label>
+          <input id="editLocNombre" type="text" maxlength="60" required>
+        </div>
+        <div class="field">
+          <label for="editLocTipo">Tipo</label>
+          <select id="editLocTipo">
+            <option value="general">Separador general</option>
+            <option value="intro">Intro de playlist / bloque</option>
+            <option value="bienvenida">Al dar Play (bienvenida)</option>
+          </select>
+        </div>
+        <label class="switch-row">
+          <input id="editLocActivo" type="checkbox" checked>
+          <span class="switch-ui"></span>
+          <span>Activa</span>
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="modalEditLoc">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar cambios</button>
         </div>
       </form>
     </div>
@@ -509,6 +705,6 @@
   <audio id="audioMonitor" preload="none"></audio>
   <audio id="audioPreview" preload="none"></audio>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/dj/dj.js?v=5" defer></script>
+  <script src="/dj/dj.js?v=7" defer></script>
 </body>
 </html>

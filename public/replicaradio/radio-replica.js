@@ -470,13 +470,18 @@
     const chatSend = document.getElementById("kn-rr-chat-send");
     const chatErrEl = document.getElementById("kn-rr-chat-err");
 
+    const KEY_BIENV_SESION = "kn_radio_bienv_v1";
     let reproduciendo = false;
     let audioSonandoReal = false;
+    let reproduciendoBienvenida = false;
+    let esperandoEstadoFresco = false;
     let reconectTimer = null;
+    let timerBienvenida = null;
     let timerReloj = null;
     let timerWatchdogAudio = null;
     let ultimoCurrentTime = 0;
     let ultimoAvanceTs = 0;
+    let ultimoResyncTs = 0;
     let sseActual = null;
     let ultimoFetchEstadoTs = 0;
     let chatPausadoActual = false;
@@ -491,6 +496,7 @@
       origen: "respaldo",
       inicioTs: Date.now(),
       desfaseMs: 0,
+      bienvenida: null,
       proximas: []
     };
 
@@ -520,6 +526,28 @@
     function segundosAlAire() {
       const ahoraSrv = Date.now() + (aireActual.desfaseMs || 0);
       return Math.max(0, Math.floor((ahoraSrv - (aireActual.inicioTs || ahoraSrv)) / 1000));
+    }
+
+    function actualizarRelojPantalla() {
+      if (!reproduciendo) {
+        timeEl.textContent = "00:00";
+        return;
+      }
+      if (esperandoEstadoFresco || reproduciendoBienvenida) {
+        timeEl.textContent = "00:00";
+        return;
+      }
+      const seg = segundosAlAire();
+      // Salvaguarda: si un tema musical común supera 15 min por desfase/desconexión, resincronizar estado
+      if (aireActual.origen !== "live" && seg > 900) {
+        if (Date.now() - ultimoResyncTs > 15_000) {
+          ultimoResyncTs = Date.now();
+          cargarEstadoLigero(true);
+        }
+        timeEl.textContent = "00:00";
+        return;
+      }
+      timeEl.textContent = formatearTiempo(seg);
     }
 
     function actualizarPillCancion(texto) {
@@ -571,11 +599,7 @@
       actualizarMediaSession();
     }
 
-    function conectarStreamFresco() {
-      audioSonandoReal = false;
-      ultimoCurrentTime = 0;
-      ultimoAvanceTs = Date.now();
-      try { audioEl.pause(); } catch {}
+    function prepararVolumenAudio() {
       audioEl.muted = false;
       const vActual = Number(volInp.value);
       const vSeguro = (!Number.isNaN(vActual) && vActual > 0) ? vActual : 80;
@@ -584,6 +608,16 @@
         try { localStorage.setItem(KEY_VOL, "80"); } catch {}
       }
       try { audioEl.volume = vSeguro / 100; } catch { /* iOS */ }
+    }
+
+    function conectarStreamFresco() {
+      reproduciendoBienvenida = false;
+      if (timerBienvenida) { clearTimeout(timerBienvenida); timerBienvenida = null; }
+      audioSonandoReal = false;
+      ultimoCurrentTime = 0;
+      ultimoAvanceTs = Date.now();
+      try { audioEl.pause(); } catch {}
+      prepararVolumenAudio();
       audioEl.src = `${streamAudioUrl}?live=${Date.now()}`;
       try { audioEl.load(); } catch {}
       const p = audioEl.play();
@@ -592,11 +626,59 @@
           if (err && err.name === "NotAllowedError") {
             reproduciendo = false;
             nowLblEl.textContent = "Tocá ▶ para activar audio";
+            actualizarRelojPantalla();
             actualizarPlayUI();
             sincronizarSse();
             return;
           }
           if (reproduciendo) programarReconexion();
+        });
+      }
+    }
+
+    function debeReproducirBienvenida() {
+      const b = aireActual.bienvenida;
+      if (!b || !b.activa || !b.url) return false;
+      if (b.frecuencia === "sesion") {
+        try {
+          if (sessionStorage.getItem(KEY_BIENV_SESION) === String(b.version || "1")) return false;
+        } catch {}
+      }
+      return true;
+    }
+
+    function reproducirBienvenidaYLuegoVivo() {
+      const b = aireActual.bienvenida;
+      reproduciendoBienvenida = true;
+      audioSonandoReal = false;
+      ultimoCurrentTime = 0;
+      ultimoAvanceTs = Date.now();
+      try { audioEl.pause(); } catch {}
+      prepararVolumenAudio();
+      const ver = encodeURIComponent(b.version || "1");
+      audioEl.src = `${rrOrigin}${b.url}?v=${ver}&t=${Date.now()}`;
+      try { audioEl.load(); } catch {}
+      if (b.frecuencia === "sesion") {
+        try { sessionStorage.setItem(KEY_BIENV_SESION, String(b.version || "1")); } catch {}
+      }
+      if (timerBienvenida) clearTimeout(timerBienvenida);
+      timerBienvenida = setTimeout(() => {
+        timerBienvenida = null;
+        if (reproduciendo && reproduciendoBienvenida) conectarStreamFresco();
+      }, 25_000);
+      const p = audioEl.play();
+      if (p && typeof p.catch === "function") {
+        p.catch((err) => {
+          if (err && err.name === "NotAllowedError") {
+            reproduciendoBienvenida = false;
+            reproduciendo = false;
+            nowLblEl.textContent = "Tocá ▶ para activar audio";
+            actualizarRelojPantalla();
+            actualizarPlayUI();
+            sincronizarSse();
+            return;
+          }
+          if (reproduciendo) conectarStreamFresco();
         });
       }
     }
@@ -616,6 +698,7 @@
       ultimoAvanceTs = Date.now();
       nowLblEl.textContent = "Ahora sonando";
       if (reconectTimer) { clearTimeout(reconectTimer); reconectTimer = null; }
+      actualizarRelojPantalla();
       actualizarMediaSession();
     });
     audioEl.addEventListener("timeupdate", () => {
@@ -632,24 +715,37 @@
       if (reproduciendo && !audioSonandoReal) nowLblEl.textContent = "Conectando…";
     });
     audioEl.addEventListener("stalled", () => {
-      if (reproduciendo && Date.now() - ultimoAvanceTs > 6000) programarReconexion();
+      if (reproduciendo && !reproduciendoBienvenida && Date.now() - ultimoAvanceTs > 6000) programarReconexion();
     });
-    audioEl.addEventListener("error", () => { if (reproduciendo) programarReconexion(); });
-    audioEl.addEventListener("ended", () => { if (reproduciendo) programarReconexion(); });
+    audioEl.addEventListener("error", () => {
+      if (!reproduciendo) return;
+      if (reproduciendoBienvenida) { conectarStreamFresco(); return; }
+      programarReconexion();
+    });
+    audioEl.addEventListener("ended", () => {
+      if (!reproduciendo) return;
+      if (reproduciendoBienvenida) { conectarStreamFresco(); return; }
+      programarReconexion();
+    });
 
     function iniciarAudio() {
       reproduciendo = true;
+      esperandoEstadoFresco = true;
+      timeEl.textContent = "00:00";
       nowLblEl.textContent = "Conectando…";
+      cargarEstadoLigero(true);
       sincronizarSse();
-      conectarStreamFresco();
+      if (debeReproducirBienvenida()) {
+        reproducirBienvenidaYLuegoVivo();
+      } else {
+        conectarStreamFresco();
+      }
       if (!timerReloj) {
-        timerReloj = setInterval(() => {
-          timeEl.textContent = formatearTiempo(segundosAlAire());
-        }, 1000);
+        timerReloj = setInterval(actualizarRelojPantalla, 1000);
       }
       if (!timerWatchdogAudio) {
         timerWatchdogAudio = setInterval(() => {
-          if (!reproduciendo || reconectTimer) return;
+          if (!reproduciendo || reconectTimer || reproduciendoBienvenida) return;
           if (audioEl.currentTime > ultimoCurrentTime) {
             ultimoCurrentTime = audioEl.currentTime;
             ultimoAvanceTs = Date.now();
@@ -660,14 +756,16 @@
           }
         }, 2500);
       }
-      timeEl.textContent = formatearTiempo(segundosAlAire());
       actualizarPlayUI();
     }
 
     function pausarAudio() {
       reproduciendo = false;
       audioSonandoReal = false;
+      reproduciendoBienvenida = false;
+      esperandoEstadoFresco = false;
       if (reconectTimer) { clearTimeout(reconectTimer); reconectTimer = null; }
+      if (timerBienvenida) { clearTimeout(timerBienvenida); timerBienvenida = null; }
       if (timerReloj) { clearInterval(timerReloj); timerReloj = null; }
       if (timerWatchdogAudio) { clearInterval(timerWatchdogAudio); timerWatchdogAudio = null; }
       try {
@@ -675,6 +773,7 @@
         audioEl.removeAttribute("src");
         audioEl.load(); // Cierra el socket HTTP para no gastar egress en pausa
       } catch {}
+      timeEl.textContent = "00:00";
       nowLblEl.textContent = "Ahora sonando";
       actualizarPlayUI();
       sincronizarSse();
@@ -693,6 +792,7 @@
       if (!nuevo) return;
       const desfaseMs = nuevo.servidorTs ? (nuevo.servidorTs - Date.now()) : 0;
       aireActual = { ...aireActual, ...nuevo, desfaseMs };
+      esperandoEstadoFresco = false;
       if (nuevo.chatPausado !== undefined) aplicarEstadoChat(nuevo.chatPausado);
 
       actualizarPillCancion(aireActual.titulo);
@@ -718,6 +818,7 @@
           ? proximas.map((t, i) => `<div class="kn-rr-sched-item" title="${esc(t)}"><b>${i + 1}.</b> <span>${esc(t)}</span></div>`).join("")
           : '<div class="kn-rr-sched-item"><b>♪</b> <span>K-Pop 24/7 en vivo</span></div>';
       }
+      actualizarRelojPantalla();
       actualizarMediaSession();
     }
 
@@ -770,12 +871,13 @@
       if (el) el.textContent = conectadosTxt;
     }
 
-    async function cargarEstadoLigero() {
+    async function cargarEstadoLigero(forzar = false) {
       const ahora = Date.now();
-      if (ahora - ultimoFetchEstadoTs < 3000) return;
+      if (!forzar && ahora - ultimoFetchEstadoTs < 3000) return;
       ultimoFetchEstadoTs = ahora;
       try {
-        const r = await fetch(`${rrOrigin}/api/public/replicaradio/estado`, { credentials: "omit" });
+        const qs = forzar ? `?_=${ahora}` : "";
+        const r = await fetch(`${rrOrigin}/api/public/replicaradio/estado${qs}`, { credentials: "omit", cache: forzar ? "no-store" : "default" });
         if (!r.ok) return;
         const d = await r.json();
         if (Array.isArray(d.mensajes)) {
@@ -865,6 +967,12 @@
     // Al entrar a la tienda: 0 conexiones SSE abiertas, solo 1 lectura JSON liviana cacheada
     cargarEstadoLigero();
 
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && (reproduciendo || drawer.classList.contains("open"))) {
+        cargarEstadoLigero(true);
+      }
+    });
+
     function abrirPanel(tab, permitirToggle = false) {
       if (permitirToggle && panelEl.classList.contains("open") && tabActual === tab) {
         panelEl.classList.remove("open");
@@ -885,7 +993,7 @@
       drawer.classList.toggle("open", abrir);
       expandBtn.setAttribute("aria-expanded", abrir ? "true" : "false");
       try { sessionStorage.setItem(KEY_OPEN, abrir ? "1" : "0"); } catch {}
-      if (abrir && !sseActual) cargarEstadoLigero();
+      if (abrir) cargarEstadoLigero(true);
       sincronizarSse();
     }
 

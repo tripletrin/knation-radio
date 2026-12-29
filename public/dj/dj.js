@@ -8,10 +8,17 @@
     autenticado: false,
     tabActual: "aire",
     estado: null,
+    audioConfig: { fadeActivo: false, fadeSegundos: 4 },
     calendario: { bloques: [], bloqueActivoId: null, reloj: null },
     locuciones: { locuciones: [], config: { activo: false, modo: "canciones", cadaCanciones: 4, cadaMinutos: 15 } },
     creadores: { creadores: [], discordConfig: {} },
     biblioteca: [],
+    reportes: null,
+    repPeriodo: "hoy",
+    repDesde: "",
+    repHasta: "",
+    repChartModo: "hora",
+    repTablaModo: "crono",
     filtroDia: "todos",
     monitorSonando: false,
     previewId: null,
@@ -87,17 +94,27 @@
       v.classList.toggle("active", v.id === `tab-${tab}`);
     });
     $("miniOnAir").classList.toggle("hidden", tab === "aire");
+    if (tab === "reportes") cargarReportes();
+    if (tab === "locuciones") refrescarLocuciones();
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   async function cargarResumen() {
     const data = await api("/api/dj/resumen");
     state.estado = data.estado;
+    if (data.audioConfig) state.audioConfig = data.audioConfig;
     state.calendario = data.calendario;
     state.locuciones = data.locuciones;
     state.creadores = data.creadores;
     state.biblioteca = data.biblioteca || [];
     renderTodo();
+  }
+
+  async function refrescarLocuciones() {
+    try {
+      state.locuciones = await api("/api/dj/locuciones");
+      renderLocuciones();
+    } catch { /* ok */ }
   }
 
   function conectarSse() {
@@ -110,6 +127,10 @@
     es.addEventListener("init", (ev) => {
       try {
         state.estado = JSON.parse(ev.data);
+        if (state.estado && state.estado.alAire && state.estado.alAire.configAudio) {
+          state.audioConfig = state.estado.alAire.configAudio;
+          renderAudioConfig();
+        }
         renderAire();
         renderChatDj();
       } catch {}
@@ -120,6 +141,10 @@
         if (!state.estado) state.estado = { mensajes: [], chatPausado: false, conectados: 0, alAire };
         else state.estado.alAire = alAire;
         if (alAire && alAire.chatPausado !== undefined) state.estado.chatPausado = alAire.chatPausado;
+        if (alAire && alAire.configAudio) {
+          state.audioConfig = alAire.configAudio;
+          renderAudioConfig();
+        }
         renderAire();
         renderChatDj();
       } catch {}
@@ -200,7 +225,38 @@
     `).join("");
   }
 
+  function renderAudioConfig() {
+    const c = state.audioConfig || { fadeActivo: false, fadeSegundos: 4 };
+    const activo = Boolean(c.fadeActivo);
+    const seg = Number(c.fadeSegundos) || 4;
+    ["fadeActivoAire", "fadeActivoCal"].forEach((id) => {
+      const el = $(id);
+      if (el) el.checked = activo;
+    });
+    ["fadeSegAire", "fadeSegCal"].forEach((id) => {
+      const el = $(id);
+      if (el && document.activeElement !== el) el.value = String(seg);
+    });
+  }
+
+  async function guardarAudioConfig(cambios) {
+    try {
+      const r = await api("/api/dj/audio-config", {
+        method: "PUT",
+        body: JSON.stringify(cambios)
+      });
+      if (r.config) state.audioConfig = r.config;
+      renderAudioConfig();
+      const c = state.audioConfig;
+      toast(c.fadeActivo ? `Fade activado (${c.fadeSegundos}s)` : "Fade desactivado");
+    } catch (e) {
+      toast(e.message, "err");
+      renderAudioConfig();
+    }
+  }
+
   function renderTodo() {
+    renderAudioConfig();
     renderAire();
     renderChatDj();
     renderCalendario();
@@ -261,10 +317,18 @@
 
     // Banner Live
     const live = aire.liveActivo;
+    const claveLive = live ? `${live.creadorId}|${live.plataforma}` : "";
+    if (claveLive !== ultimaClaveLive) { ultimaClaveLive = claveLive; if (state.creadores) renderCreadores(); }
     $("liveBanner").classList.toggle("hidden", !live);
     if (live) {
       $("liveBannerTitulo").textContent = live.titulo || `EN VIVO: ${live.creadorNombre}`;
-      $("liveBannerSub").textContent = `${live.plataforma === "twitch" ? "Twitch" : "TikTok Live"} · Corte prioritario activo`;
+      const ctl = live.control || { volumen: 100, silenciado: false };
+      $("liveBannerSub").textContent = `${live.plataforma === "twitch" ? "Twitch" : "TikTok Live"}${ctl.silenciado ? " · Silenciado" : ""}`;
+      $("btnLiveMute").textContent = ctl.silenciado ? "Reactivar sonido" : "Silenciar";
+      if (!liveVolArrastrando) {
+        $("liveVol").value = ctl.volumen;
+        $("liveVolTxt").textContent = `${ctl.volumen}%`;
+      }
     }
 
     const [txtOrigen, clsOrigen] = origenMeta(aire.origen);
@@ -305,71 +369,142 @@
       bloqueInfo.classList.add("hidden");
     }
 
-    // A continuación: Cola manual + Próximas de la playlist programada
-    const cola = aire.cola || [];
+    // A continuación: Cola manual + Próximas de la playlist programada (ambas 100% reordenables)
+    const colaRaw = aire.cola || [];
     const prog = Array.isArray(aire.proximasProgramadas) ? aire.proximasProgramadas : [];
     const preVisible = pre && pre.titulo && pre.origen !== "locucion" ? pre : null;
 
-    // Armar lista de playlist sin duplicar la que ya está precargada
-    const listaProg = [];
-    if (preVisible && preVisible.origen === "programado") listaProg.push(preVisible);
-    for (const p of prog) {
-      if (!p || !p.titulo) continue;
-      if (listaProg.some((x) => x.titulo === p.titulo)) continue;
-      listaProg.push(p);
+    // Armar lista manual integrando la precargada si proviene de cola DJ
+    const listaCola = [];
+    const preEnCola = Boolean(preVisible && preVisible.origen === "dj");
+    if (preEnCola) {
+      listaCola.push({ ...preVisible, esPrecargada: true });
+    }
+    for (const item of colaRaw) {
+      if (preEnCola && preVisible.id && item.id === preVisible.id) continue;
+      listaCola.push({ ...item, esPrecargada: false });
     }
 
-    const totalVisibles = cola.length + listaProg.length;
+    // Armar lista de playlist integrando la precargada si proviene del calendario
+    const listaProg = [];
+    const preEnProg = Boolean(preVisible && preVisible.origen === "programado");
+    if (preEnProg) {
+      listaProg.push({ ...preVisible, esPrecargada: true });
+    }
+    for (const p of prog) {
+      if (!p || !p.titulo) continue;
+      if (preEnProg && ((p.youtubeId && p.youtubeId === preVisible.youtubeId) || p.titulo === preVisible.titulo)) continue;
+      listaProg.push({ ...p, esPrecargada: false });
+    }
+
+    const totalVisibles = listaCola.length + listaProg.length;
     $("colaCount").textContent = String(totalVisibles);
-    $("btnVaciarCola").classList.toggle("hidden", cola.length === 0);
+    $("btnVaciarCola").classList.toggle("hidden", listaCola.length === 0);
 
     const cont = $("colaLista");
     cont.innerHTML = "";
 
-    if (!cola.length && !listaProg.length) {
+    if (!listaCola.length && !listaProg.length) {
       cont.innerHTML = '<div class="empty-state">Sin temas en cola ni bloque programado. Sonará la biblioteca local en aleatorio.</div>';
       return;
     }
 
-    if (cola.length) {
+    const conectarDrag = (row, seccion, idx, onDropMove) => {
+      row.draggable = true;
+      row.addEventListener("dragstart", (ev) => {
+        row.classList.add("dragging");
+        try { ev.dataTransfer.setData("text/plain", JSON.stringify({ seccion, idx })); } catch {}
+        ev.dataTransfer.effectAllowed = "move";
+      });
+      row.addEventListener("dragend", () => {
+        row.classList.remove("dragging");
+        cont.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+      });
+      row.addEventListener("dragover", (ev) => {
+        ev.preventDefault();
+        row.classList.add("drag-over");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("drag-over"));
+      row.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        row.classList.remove("drag-over");
+        try {
+          const d = JSON.parse(ev.dataTransfer.getData("text/plain") || "{}");
+          if (d.seccion === seccion && Number.isInteger(d.idx) && d.idx !== idx) {
+            onDropMove(d.idx, idx);
+          }
+        } catch {}
+      });
+    };
+
+    if (listaCola.length) {
       const lbl = document.createElement("div");
       lbl.className = "queue-divider";
       lbl.textContent = "Cola manual DJ";
       cont.appendChild(lbl);
-      cola.forEach((item, idx) => {
+      listaCola.forEach((item, idx) => {
         const row = document.createElement("div");
-        row.className = "list-row";
+        row.className = "list-row drag-row";
         row.innerHTML = `
+          <span class="drag-handle" title="Arrastrar para reordenar">⋮⋮</span>
           <div class="list-main">
-            <div class="list-title"><span class="mono muted">${idx + 1}.</span> ${esc(item.titulo)}</div>
+            <div class="list-title"><span class="mono muted">${idx + 1}.</span> ${esc(item.titulo)} ${item.esPrecargada ? '<span class="tag tag-ok">Siguiente</span>' : ""}</div>
             <div class="list-sub">${esc(item.origen || "DJ")}</div>
           </div>
           <div class="list-actions">
-            <button class="btn btn-xs btn-ghost" data-act="up" type="button" title="Subir">↑</button>
-            <button class="btn btn-xs btn-ghost" data-act="down" type="button" title="Bajar">↓</button>
+            <button class="btn btn-xs btn-secondary" data-act="play" type="button" title="Sonar ahora">▶</button>
+            <button class="btn btn-xs btn-ghost" data-act="up" type="button" title="Subir" ${idx === 0 ? "disabled" : ""}>↑</button>
+            <button class="btn btn-xs btn-ghost" data-act="down" type="button" title="Bajar" ${idx === listaCola.length - 1 ? "disabled" : ""}>↓</button>
             <button class="btn btn-xs btn-ghost" data-act="del" type="button" title="Quitar">✕</button>
           </div>
         `;
-        row.querySelector('[data-act="up"]').onclick = () => accionDj({ accion: "mover_cola", colaId: item.id, direccion: "arriba" });
-        row.querySelector('[data-act="down"]').onclick = () => accionDj({ accion: "mover_cola", colaId: item.id, direccion: "abajo" });
-        row.querySelector('[data-act="del"]').onclick = () => accionDj({ accion: "quitar_cola", colaId: item.id });
+        row.querySelector('[data-act="play"]').onclick = () => accionDj({ accion: "poner_desde_cola", colaId: item.id, esPrecargada: item.esPrecargada }, "Poniendo ahora...");
+        row.querySelector('[data-act="up"]').onclick = () => accionDj({ accion: "mover_cola", colaId: item.id, esPrecargada: item.esPrecargada, tienePrecargada: preEnCola, direccion: "arriba" });
+        row.querySelector('[data-act="down"]').onclick = () => accionDj({ accion: "mover_cola", colaId: item.id, esPrecargada: item.esPrecargada, tienePrecargada: preEnCola, direccion: "abajo" });
+        row.querySelector('[data-act="del"]').onclick = () => accionDj({ accion: "quitar_cola", colaId: item.id, esPrecargada: item.esPrecargada });
+        conectarDrag(row, "cola", idx, (fromIdx, toIdx) => {
+          const mov = listaCola[fromIdx];
+          if (!mov) return;
+          accionDj({ accion: "mover_cola", colaId: mov.id, esPrecargada: mov.esPrecargada, tienePrecargada: preEnCola, nuevoIndice: toIdx });
+        });
         cont.appendChild(row);
       });
     }
 
     if (listaProg.length) {
-      const lbl = document.createElement("div");
-      lbl.className = "queue-divider";
-      lbl.textContent = aire.bloqueActivo ? `Playlist · ${aire.bloqueActivo.titulo}` : "Programación";
-      cont.appendChild(lbl);
-      listaProg.slice(0, 10).forEach((item, idx) => {
+      const hdr = document.createElement("div");
+      hdr.className = "queue-divider-row";
+      hdr.innerHTML = `
+        <div class="queue-divider">${esc(aire.bloqueActivo ? `Playlist · ${aire.bloqueActivo.titulo}` : "Programación")}</div>
+        <button class="btn btn-xs btn-ghost" type="button" data-act="mezclar">Mezclar</button>
+      `;
+      hdr.querySelector('[data-act="mezclar"]').onclick = () => accionDj({ accion: "mezclar_programadas" }, "Orden mezclado");
+      cont.appendChild(hdr);
+      const visiblesProg = listaProg.slice(0, 15);
+      visiblesProg.forEach((item, idx) => {
         const row = document.createElement("div");
-        row.className = "list-row";
+        row.className = "list-row drag-row";
         row.innerHTML = `
+          <span class="drag-handle" title="Arrastrar para reordenar">⋮⋮</span>
           <div class="list-main">
-            <div class="list-title"><span class="mono muted">${idx + 1}.</span> ${esc(item.titulo)}</div>
+            <div class="list-title"><span class="mono muted">${idx + 1}.</span> ${esc(item.titulo)} ${item.esPrecargada ? '<span class="tag tag-ok">Siguiente</span>' : ""}</div>
+          </div>
+          <div class="list-actions">
+            <button class="btn btn-xs btn-secondary" data-act="play" type="button" title="Sonar ahora">▶</button>
+            <button class="btn btn-xs btn-ghost" data-act="up" type="button" title="Subir" ${idx === 0 ? "disabled" : ""}>↑</button>
+            <button class="btn btn-xs btn-ghost" data-act="down" type="button" title="Bajar" ${idx === visiblesProg.length - 1 ? "disabled" : ""}>↓</button>
+            <button class="btn btn-xs btn-ghost" data-act="del" type="button" title="Quitar de la cola">✕</button>
           </div>
         `;
+        row.querySelector('[data-act="play"]').onclick = () => accionDj({ accion: "poner_programada", posicion: idx, esPrecargada: item.esPrecargada, tienePrecargada: preEnProg }, "Poniendo ahora...");
+        row.querySelector('[data-act="up"]').onclick = () => accionDj({ accion: "mover_programada", posicion: idx, esPrecargada: item.esPrecargada, tienePrecargada: preEnProg, direccion: "arriba" });
+        row.querySelector('[data-act="down"]').onclick = () => accionDj({ accion: "mover_programada", posicion: idx, esPrecargada: item.esPrecargada, tienePrecargada: preEnProg, direccion: "abajo" });
+        row.querySelector('[data-act="del"]').onclick = () => accionDj({ accion: "quitar_programada", posicion: idx, esPrecargada: item.esPrecargada, tienePrecargada: preEnProg });
+        conectarDrag(row, "prog", idx, (fromIdx, toIdx) => {
+          const mov = visiblesProg[fromIdx];
+          if (!mov) return;
+          accionDj({ accion: "mover_programada", posicion: fromIdx, esPrecargada: mov.esPrecargada, tienePrecargada: preEnProg, nuevoIndice: toIdx });
+        });
         cont.appendChild(row);
       });
     }
@@ -385,10 +520,11 @@
     const sel = $("bloqueLocucion");
     const valPrev = sel.value;
     sel.innerHTML = '<option value="">Ninguna</option>';
+    const etiquetaTipo = (t) => (t === "intro" ? "Intro" : t === "bienvenida" ? "Al dar Play" : "General");
     locs.forEach((l) => {
       const opt = document.createElement("option");
       opt.value = l.id;
-      opt.textContent = `${l.nombre} (${l.tipo === "intro" ? "Intro" : "General"})`;
+      opt.textContent = `${l.nombre} (${etiquetaTipo(l.tipo)})`;
       sel.appendChild(opt);
     });
     sel.value = valPrev;
@@ -498,14 +634,61 @@
     abrirModal("modalBloque");
   }
 
-  function renderLocuciones() {
+  function sincronizarCamposModoLoc() {
+    const modo = $("locCfgModo").value;
     const cfg = (state.locuciones && state.locuciones.config) || {};
-    $("locCfgActivo").checked = Boolean(cfg.activo);
-    $("locCfgModo").value = cfg.modo === "minutos" ? "minutos" : "canciones";
-    $("locCfgValorLabel").textContent = cfg.modo === "minutos" ? "Minutos" : "Canciones";
-    $("locCfgValor").value = cfg.modo === "minutos" ? (cfg.cadaMinutos || 15) : (cfg.cadaCanciones || 4);
+    $("locCfgValorWrap").classList.toggle("hidden", modo === "manual");
+    $("locCfgValorLabel").textContent = modo === "minutos" ? "Minutos" : "Canciones";
+    $("locCfgValor").min = modo === "minutos" ? "2" : "1";
+    $("locCfgValor").max = modo === "minutos" ? "180" : "50";
+    $("locCfgValor").value = modo === "minutos" ? (cfg.cadaMinutos || 15) : (cfg.cadaCanciones || 4);
+  }
 
-    const locs = (state.locuciones && state.locuciones.locuciones) || [];
+  function abrirEditLocucion(l) {
+    $("editLocId").value = l.id;
+    $("editLocNombre").value = l.nombre || "";
+    $("editLocTipo").value = l.tipo || "general";
+    $("editLocActivo").checked = l.activo !== false;
+    abrirModal("modalEditLoc");
+  }
+
+  function renderLocuciones() {
+    const data = state.locuciones || {};
+    const cfg = data.config || {};
+    const forzada = data.locucionForzada || null;
+
+    $("locCfgActivo").checked = Boolean(cfg.activo);
+    $("locCfgModo").value = (cfg.modo === "minutos" || cfg.modo === "manual") ? cfg.modo : "canciones";
+    sincronizarCamposModoLoc();
+    $("locCfgOrden").value = cfg.orden === "aleatorio" ? "aleatorio" : "secuencial";
+    $("locCfgNoRepetir").checked = cfg.noRepetirSeguidas !== false;
+    const vol = Number(cfg.volumenPct) || 100;
+    $("locCfgVol").value = String(vol);
+    $("locCfgVolTxt").textContent = `${vol}%`;
+
+    $("locEstadoProxima").textContent = data.proximaEstimada || "Solo manual";
+    $("locEstadoProxima").className = `tag ${forzada ? "tag-accent" : (cfg.activo && cfg.modo !== "manual" ? "tag-ok" : "")}`;
+    $("btnLocCancelarCola").classList.toggle("hidden", !forzada);
+
+    // Panel Al dar Play en la tienda
+    const locs = data.locuciones || [];
+    $("locPlayActivo").checked = Boolean(cfg.alDarPlay);
+    $("locPlayFreq").value = cfg.alDarPlayFrecuencia === "sesion" ? "sesion" : "siempre";
+    $("locPlayBadge").textContent = cfg.alDarPlay ? "Activo" : "Apagado";
+    $("locPlayBadge").className = `tag ${cfg.alDarPlay ? "tag-ok" : ""}`;
+
+    const selPlay = $("locPlayAudioId");
+    const prevPlayVal = cfg.alDarPlayId || "";
+    selPlay.innerHTML = '<option value="">Rotar automáticamente</option>';
+    locs.forEach((l) => {
+      const opt = document.createElement("option");
+      opt.value = l.id;
+      const tipoLbl = l.tipo === "bienvenida" ? "Al dar Play" : l.tipo === "intro" ? "Intro" : "General";
+      opt.textContent = `${l.nombre} (${tipoLbl})`;
+      selPlay.appendChild(opt);
+    });
+    selPlay.value = prevPlayVal;
+
     $("locCount").textContent = String(locs.length);
     const cont = $("locucionesLista");
     cont.innerHTML = "";
@@ -514,26 +697,54 @@
       return;
     }
 
-    locs.forEach((l) => {
+    const metaTipo = (t) => {
+      if (t === "intro") return ["Intro", "tag-accent"];
+      if (t === "bienvenida") return ["Al dar Play", "tag-ok"];
+      return ["General", "tag-warn"];
+    };
+
+    locs.forEach((l, idx) => {
       const sonandoPreview = state.previewId === l.id;
+      const esForzada = Boolean(forzada && forzada.id === l.id);
+      const [lblTipo, clsTipo] = metaTipo(l.tipo);
+      const pasadas = Number(l.reproducciones) || 0;
       const row = document.createElement("div");
       row.className = "list-row";
       row.innerHTML = `
         <div class="list-main">
-          <div class="list-title">${esc(l.nombre)}</div>
+          <div class="list-title"><span class="mono muted">${idx + 1}.</span> ${esc(l.nombre)} ${esForzada ? '<span class="tag tag-accent">Programada</span>' : ""}</div>
           <div class="list-sub">
-            <span class="tag ${l.tipo === "intro" ? "tag-accent" : "tag-warn"}">${l.tipo === "intro" ? "Intro" : "General"}</span>
-            <span class="mono">${l.duracionSeg || 0}s</span> · ${l.activo ? "Activa" : "Pausada"}
+            <span class="tag ${clsTipo}">${lblTipo}</span>
+            <span class="mono">${l.duracionSeg || 0}s</span> · ${l.activo ? "Activa" : "Pausada"} · ${pasadas} ${pasadas === 1 ? "pasada" : "pasadas"}
           </div>
         </div>
         <div class="list-actions">
+          <button class="btn btn-xs btn-ghost" data-act="up" type="button" title="Subir" ${idx === 0 ? "disabled" : ""}>↑</button>
+          <button class="btn btn-xs btn-ghost" data-act="down" type="button" title="Bajar" ${idx === locs.length - 1 ? "disabled" : ""}>↓</button>
           <button class="btn btn-xs btn-secondary" data-act="play" type="button">${sonandoPreview ? "Parar" : "Oír"}</button>
+          <button class="btn btn-xs btn-ghost" data-act="edit" type="button">Editar</button>
           <button class="btn btn-xs btn-secondary" data-act="next" type="button">Próxima</button>
           <button class="btn btn-xs btn-primary" data-act="now" type="button">Ahora</button>
           <button class="btn btn-xs btn-ghost" data-act="toggle" type="button">${l.activo ? "Pausar" : "Activar"}</button>
-          <button class="btn btn-xs btn-ghost" data-act="del" type="button">✕</button>
+          <button class="btn btn-xs btn-ghost" data-act="del" type="button" title="Borrar">✕</button>
         </div>
       `;
+      row.querySelector('[data-act="up"]').onclick = async () => {
+        try {
+          state.locuciones = await api(`/api/dj/locuciones/${encodeURIComponent(l.id)}/reordenar`, {
+            method: "POST", body: JSON.stringify({ direccion: "arriba" })
+          });
+          renderLocuciones();
+        } catch (e) { toast(e.message, "err"); }
+      };
+      row.querySelector('[data-act="down"]').onclick = async () => {
+        try {
+          state.locuciones = await api(`/api/dj/locuciones/${encodeURIComponent(l.id)}/reordenar`, {
+            method: "POST", body: JSON.stringify({ direccion: "abajo" })
+          });
+          renderLocuciones();
+        } catch (e) { toast(e.message, "err"); }
+      };
       row.querySelector('[data-act="play"]').onclick = () => {
         const audio = $("audioPreview");
         if (state.previewId === l.id) {
@@ -548,15 +759,18 @@
         audio.play().catch(() => { state.previewId = null; toast("No se pudo reproducir", "err"); renderLocuciones(); });
         renderLocuciones();
       };
+      row.querySelector('[data-act="edit"]').onclick = () => abrirEditLocucion(l);
       row.querySelector('[data-act="next"]').onclick = async () => {
         try {
-          await api(`/api/dj/locuciones/${encodeURIComponent(l.id)}/disparar`, { method: "POST", body: JSON.stringify({ ahora: false }) });
+          const r = await api(`/api/dj/locuciones/${encodeURIComponent(l.id)}/disparar`, { method: "POST", body: JSON.stringify({ ahora: false }) });
+          if (r.locuciones) { state.locuciones = r.locuciones; renderLocuciones(); }
           toast("Sonará al terminar el tema actual");
         } catch (e) { toast(e.message, "err"); }
       };
       row.querySelector('[data-act="now"]').onclick = async () => {
         try {
-          await api(`/api/dj/locuciones/${encodeURIComponent(l.id)}/disparar`, { method: "POST", body: JSON.stringify({ ahora: true }) });
+          const r = await api(`/api/dj/locuciones/${encodeURIComponent(l.id)}/disparar`, { method: "POST", body: JSON.stringify({ ahora: true }) });
+          if (r.locuciones) { state.locuciones = r.locuciones; renderLocuciones(); }
           toast("Disparando locución ahora");
         } catch (e) { toast(e.message, "err"); }
       };
@@ -582,6 +796,142 @@
     });
   }
 
+  // ── Reportes de audiencia y SADAIC ──
+  function fmtMmSs(seg) {
+    const s = Math.max(0, Math.round(Number(seg) || 0));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  function qsReportes(extra = {}) {
+    const p = new URLSearchParams();
+    p.set("periodo", state.repPeriodo || "hoy");
+    if (state.repPeriodo === "rango" && state.repDesde && state.repHasta) {
+      p.set("desde", state.repDesde);
+      p.set("hasta", state.repHasta);
+    }
+    const q = ($("repFiltro") && $("repFiltro").value.trim()) || "";
+    if (q) p.set("q", q);
+    for (const [k, v] of Object.entries(extra)) {
+      if (v !== undefined && v !== "") p.set(k, String(v));
+    }
+    return p.toString();
+  }
+
+  async function cargarReportes() {
+    try {
+      const data = await api(`/api/dj/reportes?${qsReportes()}`);
+      state.reportes = data;
+      if (data.rango) {
+        $("repDesde").value = data.rango.desde || "";
+        $("repHasta").value = data.rango.hasta || "";
+        // Auto-ajustar modo de gráfico si es 1 día vs varios días
+        if (data.rango.desde === data.rango.hasta && state.repPeriodo !== "rango") {
+          state.repChartModo = "hora";
+        } else if (data.porDia && data.porDia.length > 1 && state.repPeriodo !== "hoy" && state.repPeriodo !== "ayer") {
+          state.repChartModo = "dia";
+        }
+      }
+      renderReportes();
+    } catch (e) {
+      toast(e.message, "err");
+    }
+  }
+
+  function renderReportes() {
+    const rep = state.reportes;
+    if (!rep) return;
+    const r = rep.resumen || {};
+    $("kpiAhora").textContent = String(r.oyentesAhora || 0);
+    $("kpiPico").textContent = String(r.pico || 0);
+    $("kpiProm").textContent = String(r.promedio || 0);
+    $("kpiConn").textContent = String(r.conexiones || 0);
+    $("kpiTemas").textContent = String(r.cancionesEmitidas || 0);
+    $("kpiHoras").textContent = `${r.horasMusica || 0}h`;
+
+    $("btnChartHora").className = `btn btn-xs ${state.repChartModo === "hora" ? "btn-primary" : "btn-ghost"}`;
+    $("btnChartDia").className = `btn btn-xs ${state.repChartModo === "dia" ? "btn-primary" : "btn-ghost"}`;
+    $("btnSadaicCrono").className = `btn btn-xs ${state.repTablaModo === "crono" ? "btn-primary" : "btn-ghost"}`;
+    $("btnSadaicRank").className = `btn btn-xs ${state.repTablaModo === "rank" ? "btn-primary" : "btn-ghost"}`;
+
+    // Gráfico de barras de audiencia
+    const chart = $("repChart");
+    const serie = state.repChartModo === "dia" ? (rep.porDia || []) : (rep.porHora || []);
+    $("repChartTitulo").textContent = state.repChartModo === "dia"
+      ? `Audiencia por día (${rep.rango.desde} a ${rep.rango.hasta})`
+      : `Audiencia por hora (${rep.rango.desde === rep.rango.hasta ? rep.rango.desde : `${rep.rango.desde} a ${rep.rango.hasta}`})`;
+
+    const maxPico = Math.max(1, ...serie.map((x) => x.pico || 0));
+    if (!serie.length) {
+      chart.innerHTML = '<div class="empty-state" style="width:100%">Sin datos en este período.</div>';
+    } else {
+      chart.innerHTML = serie.map((item) => {
+        const pico = item.pico || 0;
+        const pct = Math.max(pico > 0 ? 6 : 2, Math.round((pico / maxPico) * 100));
+        const lbl = state.repChartModo === "dia" ? String(item.fecha || "").slice(5) : String(item.hora).padStart(2, "0");
+        const tip = state.repChartModo === "dia"
+          ? `${item.fecha}: Pico ${pico} · Prom ${item.promedio} · ${item.conexiones} conexiones · ${item.canciones} temas`
+          : `${item.etiqueta}: Pico ${pico} · Prom ${item.promedio} · ${item.conexiones} conexiones`;
+        return `
+          <div class="rep-bar-col" title="${esc(tip)}">
+            <span class="rep-bar-val">${pico > 0 ? pico : ""}</span>
+            <div class="rep-bar-track"><div class="rep-bar-fill" style="height:${pct}%"></div></div>
+            <span class="rep-bar-lbl mono">${esc(lbl)}</span>
+          </div>
+        `;
+      }).join("");
+    }
+
+    // Tabla SADAIC (Cronológico o Ranking)
+    const head = $("repTablaHead");
+    const body = $("repTablaBody");
+    if (state.repTablaModo === "rank") {
+      const rank = rep.ranking || [];
+      $("repCancionesCount").textContent = String(rank.length);
+      head.innerHTML = "<tr><th>#</th><th>Intérprete</th><th>Obra / Canción</th><th>Pasadas</th><th>Tiempo total</th><th>Última emisión</th></tr>";
+      if (!rank.length) {
+        body.innerHTML = '<tr><td colspan="6" class="muted">Todavía no hay canciones registradas en este período.</td></tr>';
+      } else {
+        body.innerHTML = rank.map((x, i) => `
+          <tr>
+            <td class="mono muted">${i + 1}</td>
+            <td><strong>${esc(x.artista)}</strong></td>
+            <td>${esc(x.cancion)}</td>
+            <td class="mono">${x.pasadas}</td>
+            <td class="mono">${fmtMmSs(x.duracionTotalSeg)}</td>
+            <td class="mono muted">${esc(x.ultimaEmision)}</td>
+          </tr>
+        `).join("");
+      }
+    } else {
+      const list = rep.canciones || [];
+      $("repCancionesCount").textContent = String(rep.totalCanciones || list.length);
+      head.innerHTML = "<tr><th>Fecha</th><th>Hora</th><th>Intérprete</th><th>Obra / Canción</th><th>Duración</th><th>Programa</th><th>Oyentes</th></tr>";
+      if (!list.length) {
+        body.innerHTML = '<tr><td colspan="7" class="muted">Todavía no hay canciones registradas en este período.</td></tr>';
+      } else {
+        body.innerHTML = list.map((c) => `
+          <tr>
+            <td class="mono muted">${esc(c.fecha)}</td>
+            <td class="mono">${esc(c.horaInicio)}</td>
+            <td><strong>${esc(c.artista)}</strong></td>
+            <td>${esc(c.cancion)} ${c.enCurso ? '<span class="tag tag-ok">Al aire</span>' : ""}</td>
+            <td class="mono">${fmtMmSs(c.duracionSeg)}</td>
+            <td class="muted">${esc(c.programa)}</td>
+            <td class="mono">${c.oyentes || 0}</td>
+          </tr>
+        `).join("");
+      }
+    }
+  }
+
+  function descargarCsvReporte(tipo) {
+    const url = `/api/dj/reportes/csv?${qsReportes({ tipo })}`;
+    window.location.href = url;
+  }
+
+  let liveVolArrastrando = false;
+  let ultimaClaveLive = "";
+
   function renderCreadores() {
     const lista = (state.creadores && state.creadores.creadores) || [];
     const cfg = (state.creadores && state.creadores.discordConfig) || {};
@@ -606,12 +956,14 @@
     lista.forEach((c) => {
       const inicial = (c.nombre || "K").slice(0, 1).toUpperCase();
       const card = document.createElement("article");
-      card.className = "creator-card";
+      const live = state.estado && state.estado.alAire && state.estado.alAire.liveActivo;
+      const alAireAhora = live && live.creadorId === c.id;
+      card.className = "creator-card" + (alAireAhora ? " al-aire" : "");
       card.innerHTML = `
         <div class="creator-top">
           <div class="creator-avatar">${esc(inicial)}</div>
           <div class="creator-info">
-            <div class="creator-name">${esc(c.nombre)} ${!c.activo ? '<span class="tag">Inactivo</span>' : ""}</div>
+            <div class="creator-name">${esc(c.nombre)} ${alAireAhora ? '<span class="tag tag-ok">AL AIRE</span>' : ""}${!c.activo ? '<span class="tag">Inactivo</span>' : ""}</div>
             <div class="creator-handles">
               ${c.twitchUsuario ? `<span class="handle-chip">Twitch: ${esc(c.twitchUsuario)}</span>` : ""}
               ${c.tiktokUsuario ? `<span class="handle-chip">TikTok: @${esc(c.tiktokUsuario)}</span>` : ""}
@@ -649,7 +1001,11 @@
 
   async function iniciarLiveManual(creador, plataforma) {
     const platNombre = plataforma === "twitch" ? "Twitch" : "TikTok Live";
-    if (!confirm(`¿Cortar la música actual y salir en vivo con ${creador.nombre} (${platNombre})?`)) return;
+    const l = state.estado && state.estado.alAire && state.estado.alAire.liveActivo;
+    const msg = l
+      ? `¿Sacar a ${l.creadorNombre} y poner a ${creador.nombre} (${platNombre})?`
+      : `¿Cortar la música actual y salir en vivo con ${creador.nombre} (${platNombre})?`;
+    if (!confirm(msg)) return;
     try {
       const r = await api(`/api/dj/creadores/${encodeURIComponent(creador.id)}/live`, {
         method: "POST",
@@ -658,6 +1014,7 @@
       if (state.estado && r.alAire) state.estado.alAire = r.alAire;
       renderAire();
       toast(`Conectando live de ${creador.nombre}...`);
+      renderCreadores();
     } catch (e) { toast(e.message, "err"); }
   }
 
@@ -825,6 +1182,25 @@
     $("btnMonitorMob").addEventListener("click", toggleMonitor);
 
     // Live cortar
+    const enviarControl = async (cuerpo) => {
+      try {
+        const r = await api("/api/dj/live/control", { method: "POST", body: JSON.stringify(cuerpo) });
+        if (state.estado && r.alAire) state.estado.alAire = r.alAire;
+        renderAire();
+      } catch (e) { toast(e.message, "err"); }
+    };
+    $("btnLiveMute").addEventListener("click", () => {
+      const l = state.estado && state.estado.alAire && state.estado.alAire.liveActivo;
+      enviarControl({ silenciado: !(l && l.control && l.control.silenciado) });
+    });
+    let timerVol = null;
+    $("liveVol").addEventListener("input", (e) => {
+      liveVolArrastrando = true;
+      $("liveVolTxt").textContent = `${e.target.value}%`;
+      clearTimeout(timerVol);
+      timerVol = setTimeout(() => enviarControl({ volumen: Number(e.target.value) }), 150);
+    });
+    $("liveVol").addEventListener("change", () => { setTimeout(() => { liveVolArrastrando = false; }, 600); });
     $("btnCortarLive").addEventListener("click", async () => {
       try {
         const r = await api("/api/dj/live/detener", { method: "POST" });
@@ -925,6 +1301,26 @@
       }
     });
 
+    // Fade in / Fade out (sincronizado entre Al Aire y Calendario)
+    const vincularFade = (idChk, idSeg) => {
+      const chk = $(idChk);
+      const seg = $(idSeg);
+      if (chk) {
+        chk.addEventListener("change", () => {
+          guardarAudioConfig({ fadeActivo: chk.checked, fadeSegundos: Number(seg ? seg.value : 4) });
+        });
+      }
+      if (seg) {
+        seg.addEventListener("change", () => {
+          const val = Math.max(1, Math.min(15, Number(seg.value) || 4));
+          seg.value = String(val);
+          guardarAudioConfig({ fadeActivo: chk ? chk.checked : state.audioConfig.fadeActivo, fadeSegundos: val });
+        });
+      }
+    };
+    vincularFade("fadeActivoAire", "fadeSegAire");
+    vincularFade("fadeActivoCal", "fadeSegCal");
+
     // Locuciones
     $("btnAbrirSubirLoc").addEventListener("click", () => {
       $("formSubirLoc").reset();
@@ -935,11 +1331,9 @@
       const f = $("locArchivo").files && $("locArchivo").files[0];
       $("locArchivoLabel").textContent = f ? f.name : "Elegir archivo (.mp3, .wav, .m4a, .ogg)";
     });
-    $("locCfgModo").addEventListener("change", () => {
-      const modo = $("locCfgModo").value;
-      const cfg = (state.locuciones && state.locuciones.config) || {};
-      $("locCfgValorLabel").textContent = modo === "minutos" ? "Minutos" : "Canciones";
-      $("locCfgValor").value = modo === "minutos" ? (cfg.cadaMinutos || 15) : (cfg.cadaCanciones || 4);
+    $("locCfgModo").addEventListener("change", sincronizarCamposModoLoc);
+    $("locCfgVol").addEventListener("input", () => {
+      $("locCfgVolTxt").textContent = `${$("locCfgVol").value}%`;
     });
     $("formConfigLoc").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -951,11 +1345,62 @@
           body: JSON.stringify({
             activo: $("locCfgActivo").checked,
             modo,
-            ...(modo === "minutos" ? { cadaMinutos: val } : { cadaCanciones: val })
+            ...(modo === "minutos" ? { cadaMinutos: val } : modo === "canciones" ? { cadaCanciones: val } : {}),
+            orden: $("locCfgOrden").value,
+            noRepetirSeguidas: $("locCfgNoRepetir").checked,
+            volumenPct: Number($("locCfgVol").value)
           })
         });
         renderLocuciones();
-        toast("Frecuencia guardada");
+        toast("Reglas guardadas");
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("btnLocReiniciar").addEventListener("click", async () => {
+      try {
+        state.locuciones = await api("/api/dj/locuciones/reiniciar-contador", { method: "POST" });
+        renderLocuciones();
+        toast("Contador reiniciado");
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("btnLocCancelarCola").addEventListener("click", async () => {
+      try {
+        state.locuciones = await api("/api/dj/locuciones/cancelar-cola", { method: "POST" });
+        renderLocuciones();
+        toast("Locución programada cancelada");
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("formConfigPlayLoc").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        state.locuciones = await api("/api/dj/locuciones-config", {
+          method: "PUT",
+          body: JSON.stringify({
+            alDarPlay: $("locPlayActivo").checked,
+            alDarPlayId: $("locPlayAudioId").value,
+            alDarPlayFrecuencia: $("locPlayFreq").value
+          })
+        });
+        renderLocuciones();
+        toast($("locPlayActivo").checked ? "Bienvenida al dar Play activada" : "Bienvenida al dar Play apagada");
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("formEditLoc").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = $("editLocId").value;
+      if (!id) return;
+      try {
+        state.locuciones = await api(`/api/dj/locuciones/${encodeURIComponent(id)}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            nombre: $("editLocNombre").value.trim(),
+            tipo: $("editLocTipo").value,
+            activo: $("editLocActivo").checked
+          })
+        });
+        cerrarModal("modalEditLoc");
+        renderLocuciones();
+        renderCalendario();
+        toast("Locución actualizada");
       } catch (err) { toast(err.message, "err"); }
     });
     $("formSubirLoc").addEventListener("submit", async (e) => {
@@ -1007,7 +1452,8 @@
         });
         cerrarModal("modalCreador");
         renderCreadores();
-        toast("Creador guardado");
+        toast(state.creadores.alAire ? "Guardado y aplicado al aire" : "Creador guardado");
+        if (state.creadores.alAire && state.estado) { state.estado.alAire = state.creadores.alAire; renderAire(); }
       } catch (err) { toast(err.message, "err"); }
     });
 
@@ -1054,6 +1500,39 @@
         lbl.textContent = "+ Subir MP3";
       }
     });
+
+    // Reportes y SADAIC
+    $("repPeriodos").addEventListener("click", (e) => {
+      const btn = e.target.closest(".day-pill");
+      if (!btn) return;
+      $("repPeriodos").querySelectorAll(".day-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.repPeriodo = btn.dataset.periodo || "hoy";
+      cargarReportes();
+    });
+    $("btnRepRango").addEventListener("click", () => {
+      const desde = $("repDesde").value;
+      const hasta = $("repHasta").value;
+      if (!desde || !hasta) return toast("Elegí ambas fechas", "err");
+      $("repPeriodos").querySelectorAll(".day-pill").forEach((b) => b.classList.remove("active"));
+      state.repPeriodo = "rango";
+      state.repDesde = desde;
+      state.repHasta = hasta;
+      cargarReportes();
+    });
+    $("btnRepRefrescar").addEventListener("click", cargarReportes);
+    $("btnChartHora").addEventListener("click", () => { state.repChartModo = "hora"; renderReportes(); });
+    $("btnChartDia").addEventListener("click", () => { state.repChartModo = "dia"; renderReportes(); });
+    $("btnSadaicCrono").addEventListener("click", () => { state.repTablaModo = "crono"; renderReportes(); });
+    $("btnSadaicRank").addEventListener("click", () => { state.repTablaModo = "rank"; renderReportes(); });
+    let repFiltroTimer = null;
+    $("repFiltro").addEventListener("input", () => {
+      clearTimeout(repFiltroTimer);
+      repFiltroTimer = setTimeout(cargarReportes, 250);
+    });
+    $("btnCsvSadaic").addEventListener("click", () => descargarCsvReporte("cronologico"));
+    $("btnCsvRanking").addEventListener("click", () => descargarCsvReporte("ranking"));
+    $("btnCsvAudiencia").addEventListener("click", () => descargarCsvReporte("audiencia"));
   }
 
   async function init() {
