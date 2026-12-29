@@ -20,7 +20,7 @@ RUN mkdir -p /app/data && chown -R node:node /app
 
 ENV NODE_ENV=production
 ENV HOME=/home/node
-USER node
 
 EXPOSE 3000
-CMD ["node", "server.js"]
+# El volumen de Railway se monta como root: se corrigen permisos y se baja a "node".
+CMD ["sh", "-c", "mkdir -p /data && chown -R node:node /data 2>/dev/null; exec setpriv --reuid=node --regid=node --init-groups node server.js"]
