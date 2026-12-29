@@ -18,13 +18,14 @@ const crypto = require("crypto");
 const express = require("express");
 const cfg = require("./lib/config");
 const radioDemo = require("./lib/radio-demo");
+const radioAuth = require("./lib/radio-auth");
 
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
 const PUBLICO = path.join(__dirname, "public");
-const jsonChico = express.json({ limit: "16kb" });
+const jsonChico = express.json({ limit: "64kb" });
 const esHttps = (req) => Boolean(req.secure || req.headers["x-forwarded-proto"] === "https");
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -61,6 +62,264 @@ app.use((req, res, next) => {
 app.get("/health", (_req, res) => {
   res.json({ ok: true, servicio: "knation-radio", ...radioDemo.estado().alAire.motor });
 });
+
+// ── Discord Interactions Endpoint (Slash Commands: /envivo, /terminar, /radio) ──
+app.post(
+  "/api/discord/interactions",
+  express.raw({ type: "application/json", limit: "1mb" }),
+  ah(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const sig = String(req.headers["x-signature-ed25519"] || "");
+    const ts = String(req.headers["x-signature-timestamp"] || "");
+    const rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
+    if (!radioDemo.discord.verificarFirmaDiscord(rawBuf, sig, ts)) {
+      return res.status(401).send("invalid request signature");
+    }
+    let payload;
+    try {
+      payload = JSON.parse(rawBuf.toString("utf8"));
+    } catch {
+      return res.status(400).json({ error: "Payload JSON inválido." });
+    }
+    const respuesta = await radioDemo.discord.manejarInteraccionDiscord(payload, {
+      iniciarLiveCreador: radioDemo.iniciarLiveCreador,
+      detenerLive: radioDemo.detenerLive,
+      obtenerEstado: radioDemo.estado
+    });
+    res.json(respuesta);
+  })
+);
+
+// ── Portal dedicado para el DJ (/dj) ──
+app.get(["/dj", "/dj/"], (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Content-Security-Policy",
+    "default-src 'self'; img-src 'self' https://i.ytimg.com https://*.ytimg.com data: blob:; " +
+    "style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'");
+  res.sendFile(path.join(PUBLICO, "dj", "index.html"));
+});
+
+app.get("/dj/dj.css", (_req, res) => {
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.join(PUBLICO, "dj", "dj.css"));
+});
+
+app.get("/dj/dj.js", (_req, res) => {
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.join(PUBLICO, "dj", "dj.js"));
+});
+
+// ── Sesión y Auth del Portal DJ ──
+app.get("/api/dj/sesion", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    ok: true,
+    requiereClave: radioAuth.requiereClave(),
+    autenticado: radioAuth.estaAutenticado(req)
+  });
+});
+
+app.post("/api/dj/login", jsonChico, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const clave = String((req.body && req.body.clave) || "");
+  if (!radioAuth.verificarClave(clave)) {
+    return res.status(401).json({ error: "Clave incorrecta." });
+  }
+  res.setHeader("Set-Cookie", radioAuth.emitirCookie(esHttps(req)));
+  res.json({ ok: true, autenticado: true });
+});
+
+app.post("/api/dj/logout", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Set-Cookie", radioAuth.cookieBorrada(esHttps(req)));
+  res.json({ ok: true });
+});
+
+// ── API protegida del Portal DJ ──
+app.get("/api/dj/resumen", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    ok: true,
+    estado: radioDemo.estado(),
+    calendario: radioDemo.scheduler.listarBloques(),
+    locuciones: radioDemo.scheduler.listarLocuciones(),
+    creadores: radioDemo.discord.listarCreadores(),
+    biblioteca: radioDemo.listarMp3Respaldo().map((x) => ({ nombre: x.nombre }))
+  });
+});
+
+app.post("/api/dj/accion", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const alAire = await radioDemo.actualizarAlAire(req.body || {});
+  res.json({ ok: true, alAire });
+}));
+
+// Calendario semanal
+app.get("/api/dj/bloques", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, ...radioDemo.scheduler.listarBloques() });
+});
+
+app.post("/api/dj/bloques", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = await radioDemo.scheduler.guardarBloque(req.body || {}, null);
+  res.json({ ok: true, ...data });
+}));
+
+app.put("/api/dj/bloques/:id", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = await radioDemo.scheduler.guardarBloque(req.body || {}, req.params.id);
+  res.json({ ok: true, ...data });
+}));
+
+app.delete("/api/dj/bloques/:id", radioAuth.exigirDj, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.scheduler.borrarBloque(req.params.id);
+  res.json({ ok: true, ...data });
+}));
+
+app.post("/api/dj/bloques/:id/refrescar", radioAuth.exigirDj, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = await radioDemo.scheduler.recargarBloquePorId(req.params.id);
+  res.json({ ok: true, ...data });
+}));
+
+// Locuciones y separadores
+app.get("/api/dj/locuciones", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, ...radioDemo.scheduler.listarLocuciones() });
+});
+
+app.post(
+  "/api/dj/locuciones",
+  radioAuth.exigirDj,
+  express.raw({ type: "*/*", limit: "20mb" }),
+  ah(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const nombre = decodeURIComponent(String(req.headers["x-nombre"] || "").trim());
+    const tipo = String(req.headers["x-tipo"] || "general").trim();
+    const filename = decodeURIComponent(String(req.headers["x-filename"] || "locucion.mp3").trim());
+    const extension = path.extname(filename) || ".mp3";
+    const data = await radioDemo.scheduler.subirLocucion({
+      nombre: nombre || path.basename(filename, extension),
+      tipo,
+      buffer: req.body,
+      extension
+    });
+    res.json({ ok: true, ...data });
+  })
+);
+
+app.put("/api/dj/locuciones/:id", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.scheduler.actualizarLocucion(req.params.id, req.body || {});
+  res.json({ ok: true, ...data });
+}));
+
+app.delete("/api/dj/locuciones/:id", radioAuth.exigirDj, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.scheduler.borrarLocucion(req.params.id);
+  res.json({ ok: true, ...data });
+}));
+
+app.get("/api/dj/locuciones/:id/audio", radioAuth.exigirDj, ah(async (req, res) => {
+  const { ruta } = radioDemo.scheduler.rutaAudioLocucion(req.params.id);
+  res.setHeader("Content-Type", "audio/mpeg");
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  res.sendFile(ruta);
+}));
+
+app.put("/api/dj/locuciones-config", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.scheduler.actualizarConfigLocucion(req.body || {});
+  res.json({ ok: true, ...data });
+}));
+
+app.post("/api/dj/locuciones/:id/disparar", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const ahora = Boolean(req.body && req.body.ahora);
+  const alAire = radioDemo.dispararLocucion(req.params.id, { ahora });
+  res.json({ ok: true, alAire });
+}));
+
+// Creadores + Lives + Bot Discord
+app.get("/api/dj/creadores", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, ...radioDemo.discord.listarCreadores() });
+});
+
+app.post("/api/dj/creadores", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.discord.guardarCreador(req.body || {}, null);
+  res.json({ ok: true, ...data });
+}));
+
+app.put("/api/dj/creadores/:id", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.discord.guardarCreador(req.body || {}, req.params.id);
+  res.json({ ok: true, ...data });
+}));
+
+app.delete("/api/dj/creadores/:id", radioAuth.exigirDj, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.discord.borrarCreador(req.params.id);
+  res.json({ ok: true, ...data });
+}));
+
+app.post("/api/dj/creadores/:id/live", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const creador = radioDemo.discord.buscarCreadorPorId(req.params.id);
+  if (!creador) return res.status(404).json({ error: "Ese creador no existe." });
+  const plataforma = String((req.body && req.body.plataforma) || "").toLowerCase();
+  const tituloExtra = String((req.body && req.body.titulo) || "").trim().slice(0, 60);
+  const url = radioDemo.discord.urlStreamDeCreador(creador, plataforma);
+  const alAire = radioDemo.iniciarLiveCreador({ creador, plataforma, url, tituloExtra });
+  res.json({ ok: true, alAire });
+}));
+
+app.post("/api/dj/live/detener", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const alAire = radioDemo.detenerLive("dj");
+  res.json({ ok: true, alAire });
+});
+
+app.post("/api/dj/discord/registrar", radioAuth.exigirDj, ah(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = await radioDemo.discord.registrarComandosDiscord();
+  res.json(data);
+}));
+
+// Biblioteca MP3 local (colchón aleatorio)
+app.get("/api/dj/biblioteca", radioAuth.exigirDj, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, archivos: radioDemo.listarMp3Respaldo().map((x) => ({ nombre: x.nombre })) });
+});
+
+app.post(
+  "/api/dj/biblioteca/subir",
+  radioAuth.exigirDj,
+  express.raw({ type: "*/*", limit: "25mb" }),
+  (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const nombreRaw = decodeURIComponent(String(req.headers["x-filename"] || "").trim());
+    const nombreLimpio = path.basename(nombreRaw).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim();
+    if (!nombreLimpio || !nombreLimpio.toLowerCase().endsWith(".mp3")) {
+      return res.status(400).json({ error: "Subí un archivo .mp3 válido." });
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length < 4096) {
+      return res.status(400).json({ error: "Archivo MP3 vacío o demasiado chico." });
+    }
+    const dirDestino = path.join(cfg.DATA_DIR, "radio-fallback");
+    fs.mkdirSync(dirDestino, { recursive: true });
+    fs.writeFileSync(path.join(dirDestino, nombreLimpio), req.body);
+    res.json({
+      ok: true,
+      archivo: nombreLimpio,
+      bytes: req.body.length,
+      archivos: radioDemo.listarMp3Respaldo().map((x) => ({ nombre: x.nombre }))
+    });
+  }
+);
 
 // ── Carga protegida de MP3 de respaldo hacia el Volume /data/radio-fallback/ ──
 app.post(
@@ -216,6 +475,10 @@ app.use((err, _req, res, _next) => {
   res.status(status).json({ error: (err && err.message) || "Error interno." });
 });
 
-app.listen(cfg.PORT, () => {
-  console.log(`📻 K-Nation Radio 24/7 escuchando en puerto ${cfg.PORT} (DATA_DIR=${cfg.DATA_DIR})`);
-});
+if (require.main === module) {
+  app.listen(cfg.PORT, () => {
+    console.log(`📻 K-Nation Radio 24/7 escuchando en puerto ${cfg.PORT} (DATA_DIR=${cfg.DATA_DIR})`);
+  });
+}
+
+module.exports = app;
