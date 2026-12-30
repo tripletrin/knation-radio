@@ -1189,3 +1189,6 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 .am-section h3 { font-size: 14px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 6px; }
 .am-log { max-height: 190px; overflow-y: auto; }
+
+/* Garantizar que el login siempre quede por encima de cualquier modal */
+.login-gate { position: fixed; inset: 0; z-index: 9999; }

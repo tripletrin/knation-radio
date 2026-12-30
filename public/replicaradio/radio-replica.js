@@ -715,7 +715,7 @@
       if (reproduciendo && !audioSonandoReal) nowLblEl.textContent = "Conectando…";
     });
     audioEl.addEventListener("stalled", () => {
-      if (reproduciendo && !reproduciendoBienvenida && Date.now() - ultimoAvanceTs > 6000) programarReconexion();
+      if (reproduciendo && !reproduciendoBienvenida && Date.now() - ultimoAvanceTs > 10_000) programarReconexion();
     });
     audioEl.addEventListener("error", () => {
       if (!reproduciendo) return;
@@ -751,7 +751,7 @@
             ultimoAvanceTs = Date.now();
             return;
           }
-          if (Date.now() - ultimoAvanceTs > 8500) {
+          if (Date.now() - ultimoAvanceTs > 12_000) {
             programarReconexion();
           }
         }, 2500);

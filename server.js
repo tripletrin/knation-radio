@@ -401,8 +401,12 @@ app.put("/api/dj/creadores/:id", radioAuth.exigirDj, jsonChico, ah(async (req, r
 
 app.delete("/api/dj/creadores/:id", radioAuth.exigirDj, ah(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
+  let alAire = null;
+  if (radioDemo.liveDeCreador(req.params.id)) {
+    alAire = radioDemo.detenerLive("dj");
+  }
   const data = radioDemo.discord.borrarCreador(req.params.id);
-  res.json({ ok: true, ...data });
+  res.json({ ok: true, ...data, alAire });
 }));
 
 app.post("/api/dj/creadores/:id/live", radioAuth.exigirDj, jsonChico, ah(async (req, res) => {
@@ -615,7 +619,7 @@ app.get(["/", "/replicaradio", "/replicaradio/"], ah(async (req, res) => {
   const proto = esHttps(req) ? "https" : "http";
   const host = req.get("host");
   const origin = `${proto}://${host}`;
-  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=18`;
+  const scriptUrl = `${origin}/replicaradio/radio-replica.js?v=19`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/<head([^>]*)>/i, '<head$1><base href="https://www.knation.com.ar/">');
   } else {
@@ -634,6 +638,9 @@ app.use((err, _req, res, _next) => {
 });
 
 if (require.main === module) {
+  process.on("unhandledRejection", (reason) => {
+    console.error("[Radio] Promesa rechazada no controlada:", reason && reason.stack ? reason.stack : reason);
+  });
   if (!radioAuth.claveEstaConfigurada()) {
     console.warn(`[SEGURIDAD] ${radioAuth.motivoBloqueoConfig()}`);
   }

@@ -219,8 +219,13 @@ function abrirStreamHttp(baseUrl, ruta) {
     const rLogin1 = await reqJson(baseUrl, "POST", "/api/dj/login", { body: { clave: process.env.RADIO_DJ_PASSWORD } });
     assert.strictEqual(rLogin1.status, 200);
     const setCookie1 = (rLogin1.headers["set-cookie"] || [])[0] || "";
-    assert.ok(setCookie1.includes("kn_radio_dj=") && setCookie1.includes("SameSite=Strict"), "cookie debe ser HttpOnly + SameSite=Strict");
+    assert.ok(setCookie1.includes("kn_radio_dj=") && setCookie1.includes("HttpOnly") && setCookie1.includes("SameSite=Lax"), "cookie debe ser HttpOnly + SameSite=Lax");
     const cookie1 = setCookie1.split(";")[0];
+
+    // Persistencia de sesión tras reinicio/deploy: recargar sesiones desde disco debe mantener cookie válida
+    radioAuth.cargarSesionesDesdeDisco();
+    const rTrasReinicio = await reqJson(baseUrl, "GET", "/api/dj/sesion", { headers: { Cookie: cookie1 } });
+    assert.strictEqual(rTrasReinicio.json.autenticado, true, "La sesión DJ debe sobrevivir reinicios y deploys");
 
     // Protección CSRF: Origin cruzado debe rebotar con 403 aunque tenga cookie válida
     const rCsrf = await reqJson(baseUrl, "POST", "/api/dj/accion", {
@@ -548,6 +553,41 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(rTerm.status, 200);
     assert.strictEqual(radioDemo.estado().alAire.liveActivo, null);
 
+    // Duplicar Discord User ID en otro creador -> debe rechazarse (400)
+    const rCrearDup = await reqJson(baseUrl, "POST", "/api/dj/creadores", {
+      headers: { Cookie: cookie },
+      body: { nombre: "Duplicado", discordUserId: "998877665544332211", twitchUsuario: "otro_user", activo: true }
+    });
+    assert.strictEqual(rCrearDup.status, 400, "No debe permitir dos creadores con el mismo Discord User ID");
+
+    // Editar usuario del creador (incluso sin https://) -> /envivo debe conectar inmediatamente al usuario NUEVO
+    const creadorId = rCrear.json.creadores[0].id;
+    const rEditCrear = await reqJson(baseUrl, "PUT", `/api/dj/creadores/${creadorId}`, {
+      headers: { Cookie: cookie },
+      body: {
+        nombre: "Trini",
+        discordUserId: "998877665544332211",
+        twitchUsuario: "twitch.tv/trini_nuevo_user",
+        tiktokUsuario: "@trini_ok",
+        activo: true
+      }
+    });
+    assert.strictEqual(rEditCrear.status, 200);
+    assert.strictEqual(rEditCrear.json.creadores[0].twitchUsuario, "trini_nuevo_user");
+
+    const rEnvivo2 = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: envivoBody,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(envivoBody, ts1),
+        "x-signature-timestamp": ts1
+      }
+    });
+    assert.strictEqual(rEnvivo2.status, 200);
+    assert.ok(rEnvivo2.json.data.content.includes("Twitch (trini_nuevo_user)"), "/envivo debe conectar al usuario editado nuevo");
+    radioDemo.detenerLive("test");
+
     // ── 13. Fade in / Fade out entre canciones y playlists ──
     const rFadeGet0 = await reqJson(baseUrl, "GET", "/api/dj/audio-config", { headers: { Cookie: cookie } });
     assert.strictEqual(rFadeGet0.status, 200);
@@ -791,7 +831,36 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(rMuteManual.json.moderacion.silenciados.length, 1);
     assert.throws(() => radioDemo.agregarMensaje({ apodo: "Luli", texto: "sigo acá" }, "10.99.0.1"), /silenciado/i);
 
-    console.log("Todo OK: Seguridad + Capacidad + Portal DJ + Fade + Locuciones + Cola Reordenable + Reportes SADAIC + Auto-Mod Chat verificados.");
+    // ── 19. Estabilidad del motor de audio: sin crash rateChat, pacing completo, ventana gracia 0↔1 y autoreconexión live ──
+    const srcRadioDemo = fs.readFileSync(path.join(__dirname, "..", "lib", "radio-demo.js"), "utf8");
+    assert.ok(!/\brateChat\b/.test(srcRadioDemo), "lib/radio-demo.js no debe tener referencias muertas a rateChat (causaba crash cada 3 min)");
+
+    assert.ok(radioAudio.IDLE_GRACE_MS >= 30_000, "Debe existir una ventana de gracia >= 30s al bajar a 0 oyentes");
+    assert.ok(radioAudio.MAX_REINTENTOS_LIVE >= 2, "Los lives deben reintentar automáticamente ante cortes breves");
+
+    // Verificar que limpiarYAlinearBufferMp3 nunca devuelva offsets=[0] para buffers no vacíos y reproduzca completo
+    const mp3Corto = crearMp3SinteticoValido(30); // ~0.78s a 96 kbps
+    const alineado = radioAudio.limpiarYAlinearBufferMp3(mp3Corto);
+    assert.strictEqual(alineado.buffer.length, mp3Corto.length, "Todos los frames MP3 CBR válidos deben conservarse íntegros");
+    assert.strictEqual(alineado.offsets.length, 31, "Debe indexar los 30 frames + offset final");
+    const fallbackNoMatch = radioAudio.limpiarYAlinearBufferMp3(Buffer.alloc(500, 0x11));
+    assert.strictEqual(fallbackNoMatch.offsets.length, 2, "Fallback sin sync no debe devolver offsets=[0] (causaba skip instantáneo)");
+
+    // Reproducir buffer sintético completo sin corte prematuro
+    const t0Paced = Date.now();
+    const resPaced = await radioAudio.reproducirBufferPaced(mp3Corto);
+    assert.strictEqual(resPaced.ok, true);
+    assert.strictEqual(resPaced.abortado, false, "La pista MP3 debe finalizar completa sin corte prematuro");
+    assert.ok(Date.now() - t0Paced >= 600, "El pacer debe respetar la duración real del MP3 (~780ms)");
+
+    // Transición 0 -> 1 -> 0 oyentes: al desconectar, debe mantenerse en ventana activa (sin caos ni reinicio inmediato)
+    const stGracia = await abrirStreamHttp(baseUrl, "/api/public/replicaradio/audio");
+    assert.strictEqual(stGracia.status, 200);
+    assert.strictEqual(radioAudio.hayOyentesActivos(), true);
+    await stGracia.cerrar();
+    assert.strictEqual(radioAudio.enVentanaActiva(), true, "Tras pasar de 1 a 0 oyentes debe mantenerse activo en ventana de gracia");
+
+    console.log("Todo OK: Seguridad + Capacidad + Portal DJ + Fade + Locuciones + Cola Reordenable + Reportes SADAIC + Auto-Mod Chat + Estabilidad Audio verificados.");
     server.close();
     fs.rmSync(TMP_DATA, { recursive: true, force: true });
     process.exit(0);

@@ -73,10 +73,20 @@
   }
 
   // ── Vistas / Login ──
+  function cerrarTodosLosModales() {
+    document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.add("hidden"));
+  }
+
   function mostrarLogin() {
+    cerrarTodosLosModales();
+    if (state.sse) {
+      try { state.sse.close(); } catch {}
+      state.sse = null;
+    }
+    state.autenticado = false;
     $("appShell").classList.add("hidden");
     $("loginGate").classList.remove("hidden");
-    $("loginClave").focus();
+    setTimeout(() => { try { $("loginClave").focus(); } catch {} }, 30);
   }
 
   function mostrarApp() {
@@ -408,13 +418,16 @@
 
     // Banner Live
     const live = aire.liveActivo;
-    const claveLive = live ? `${live.creadorId}|${live.plataforma}` : "";
+    const claveLive = live ? `${live.creadorId}|${live.plataforma}|${live.usuario || ""}` : "";
     if (claveLive !== ultimaClaveLive) { ultimaClaveLive = claveLive; if (state.creadores) renderCreadores(); }
     $("liveBanner").classList.toggle("hidden", !live);
     if (live) {
       $("liveBannerTitulo").textContent = live.titulo || `EN VIVO: ${live.creadorNombre}`;
       const ctl = live.control || { volumen: 100, silenciado: false };
-      $("liveBannerSub").textContent = `${live.plataforma === "twitch" ? "Twitch" : "TikTok Live"}${ctl.silenciado ? " · Silenciado" : ""}`;
+      const platTxt = live.plataforma === "twitch"
+        ? `Twitch${live.usuario ? ` (${live.usuario})` : ""}`
+        : `TikTok Live${live.usuario ? ` (@${live.usuario})` : ""}`;
+      $("liveBannerSub").textContent = `${platTxt}${ctl.silenciado ? " · Silenciado" : ""}`;
       $("btnLiveMute").textContent = ctl.silenciado ? "Reactivar sonido" : "Silenciar";
       if (!liveVolArrastrando) {
         $("liveVol").value = ctl.volumen;
@@ -1032,6 +1045,7 @@
       ["Public Key", cfg.publicKeyConfigurada],
       ["App ID", cfg.appIdConfigurado],
       ["Bot Token", cfg.botTokenConfigurado],
+      ["Guild ID", cfg.guildIdConfigurado],
       ["Webhook Live", cfg.webhookLiveConfigurado],
       ["Cookies TikTok", cfg.tiktokCookiesCargadas]
     ];
@@ -1082,6 +1096,10 @@
         if (!confirm(`¿Borrar a "${c.nombre}"?`)) return;
         try {
           state.creadores = await api(`/api/dj/creadores/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+          if (state.creadores.alAire && state.estado) {
+            state.estado.alAire = state.creadores.alAire;
+            renderAire();
+          }
           renderCreadores();
           toast("Creador eliminado");
         } catch (e) { toast(e.message, "err"); }
@@ -1141,11 +1159,31 @@
     });
   }
 
+  let monitorReconnectTimer = null;
+  let monitorListenersBound = false;
+
+  function reconectarMonitor() {
+    if (!state.monitorSonando || monitorReconnectTimer) return;
+    monitorReconnectTimer = setTimeout(() => {
+      monitorReconnectTimer = null;
+      if (!state.monitorSonando) return;
+      const audio = $("audioMonitor");
+      audio.src = `/api/public/replicaradio/audio?t=${Date.now()}`;
+      audio.play().catch(() => {});
+    }, 2500);
+  }
+
   function toggleMonitor() {
     const audio = $("audioMonitor");
     const btnDesk = $("btnMonitor");
     const btnMob = $("btnMonitorMob");
+    if (!monitorListenersBound && audio) {
+      monitorListenersBound = true;
+      audio.addEventListener("error", reconectarMonitor);
+      audio.addEventListener("ended", reconectarMonitor);
+    }
     if (state.monitorSonando) {
+      if (monitorReconnectTimer) { clearTimeout(monitorReconnectTimer); monitorReconnectTimer = null; }
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
