@@ -183,6 +183,7 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(radioAudio.TICK_PACER_MS, 350, "Motor debe agrupar paquetes cada 350 ms");
     const dockerfileTxt = fs.readFileSync(path.join(__dirname, "..", "Dockerfile"), "utf8");
     assert.ok(/setpriv --reuid=node/.test(dockerfileTxt), "Dockerfile debe bajar privilegios a node");
+    assert.ok(/yt-dlp-nightly-builds/.test(dockerfileTxt), "Dockerfile debe usar yt-dlp-nightly-builds para fixes de TikTok Live y YouTube");
 
     // ── 5. Portal DJ Fail-Closed si falta clave o es débil (#2) ──
     const claveGuardada = process.env.RADIO_DJ_PASSWORD;
@@ -553,13 +554,15 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(rTerm.status, 200);
     assert.strictEqual(radioDemo.estado().alAire.liveActivo, null);
 
-    // Permitir que el mismo Discord User ID controle múltiples creadores/streams
+    // Permitir que el mismo Discord User ID controle múltiples creadores/streams (y respetar _ inicial en TikTok)
     const rCrear2 = await reqJson(baseUrl, "POST", "/api/dj/creadores", {
       headers: { Cookie: cookie },
-      body: { nombre: "Mica", discordUserId: "998877665544332211", twitchUsuario: "mica_kpop", activo: true }
+      body: { nombre: "Mica", discordUserId: "998877665544332211", twitchUsuario: "mica_kpop", tiktokUsuario: "@_mica_kpop", activo: true }
     });
     assert.strictEqual(rCrear2.status, 200, "Debe permitir que el mismo Discord User ID controle múltiples streams");
-    const micaId = rCrear2.json.creadores.find((c) => c.nombre === "Mica").id;
+    const micaObj = rCrear2.json.creadores.find((c) => c.nombre === "Mica");
+    assert.strictEqual(micaObj.tiktokUsuario, "_mica_kpop", "No debe borrar el _ inicial en usuarios de TikTok");
+    const micaId = micaObj.id;
 
     // Editar usuario del primer creador (incluso sin https://) -> /envivo especificando creador debe conectar al usuario NUEVO
     const creadorId = rCrear.json.creadores[0].id;
