@@ -421,9 +421,8 @@
     const claveLive = live ? `${live.creadorId}|${live.plataforma}|${live.usuario || ""}` : "";
     if (claveLive !== ultimaClaveLive) { ultimaClaveLive = claveLive; if (state.creadores) renderCreadores(); }
     if (motor.ultimoErrorLive && motor.ultimoErrorLive.ts && motor.ultimoErrorLive.ts !== state.ultimoErrorLiveVistoTs) {
-      const yaInicializado = state.ultimoErrorLiveVistoTs !== undefined;
       state.ultimoErrorLiveVistoTs = motor.ultimoErrorLive.ts;
-      if (yaInicializado && Date.now() - motor.ultimoErrorLive.ts < 30_000) {
+      if (Date.now() - motor.ultimoErrorLive.ts < 25_000) {
         const ue = motor.ultimoErrorLive;
         toast(`Live falló (${ue.creador || ue.plataforma}): ${String(ue.error || "").slice(0, 140)}`, "err");
       }
