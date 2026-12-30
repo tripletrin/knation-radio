@@ -394,8 +394,15 @@
                   <button id="btnCopiarEndpoint" class="btn btn-xs btn-secondary" type="button">Copiar</button>
                 </div>
               </div>
+              <div class="field">
+                <label for="discordAdminIds">Admins de Discord (controlan todos los streams)</label>
+                <div class="copy-bar">
+                  <input id="discordAdminIds" type="text" class="mono" placeholder="ID de Discord (o varios separados por coma)">
+                  <button id="btnGuardarAdminsDiscord" class="btn btn-xs btn-secondary" type="button">Guardar</button>
+                </div>
+              </div>
               <div id="discordStatusPills" class="status-pills"></div>
-              <button id="btnRegistrarDiscord" class="btn btn-secondary btn-sm" type="button">Registrar /envivo, /terminar y /radio</button>
+              <button id="btnRegistrarDiscord" class="btn btn-secondary btn-sm" type="button">Registrar /envivo, /terminar, /streams y /radio</button>
             </div>
           </details>
         </section>
@@ -787,6 +794,6 @@
   <audio id="audioMonitor" preload="none"></audio>
   <audio id="audioPreview" preload="none"></audio>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="/dj/dj.js?v=10" defer></script>
+  <script src="/dj/dj.js?v=11" defer></script>
 </body>
 </html>

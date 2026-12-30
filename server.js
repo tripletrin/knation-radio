@@ -442,6 +442,12 @@ app.post("/api/dj/discord/registrar", radioAuth.exigirDj, ah(async (_req, res) =
   res.json(data);
 }));
 
+app.put("/api/dj/discord/config", radioAuth.exigirDj, jsonChico, (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const data = radioDemo.discord.guardarDiscordAdminIds((req.body && req.body.discordAdminIds) || []);
+  res.json({ ok: true, ...data });
+});
+
 function guardarMp3ValidadoEnBiblioteca(rawHeaderFilename, buffer) {
   const nombreRaw = decodificarHeaderSeguro(rawHeaderFilename, "");
   const nombreLimpio = path.basename(nombreRaw)

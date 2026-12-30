@@ -553,14 +553,15 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(rTerm.status, 200);
     assert.strictEqual(radioDemo.estado().alAire.liveActivo, null);
 
-    // Duplicar Discord User ID en otro creador -> debe rechazarse (400)
-    const rCrearDup = await reqJson(baseUrl, "POST", "/api/dj/creadores", {
+    // Permitir que el mismo Discord User ID controle múltiples creadores/streams
+    const rCrear2 = await reqJson(baseUrl, "POST", "/api/dj/creadores", {
       headers: { Cookie: cookie },
-      body: { nombre: "Duplicado", discordUserId: "998877665544332211", twitchUsuario: "otro_user", activo: true }
+      body: { nombre: "Mica", discordUserId: "998877665544332211", twitchUsuario: "mica_kpop", activo: true }
     });
-    assert.strictEqual(rCrearDup.status, 400, "No debe permitir dos creadores con el mismo Discord User ID");
+    assert.strictEqual(rCrear2.status, 200, "Debe permitir que el mismo Discord User ID controle múltiples streams");
+    const micaId = rCrear2.json.creadores.find((c) => c.nombre === "Mica").id;
 
-    // Editar usuario del creador (incluso sin https://) -> /envivo debe conectar inmediatamente al usuario NUEVO
+    // Editar usuario del primer creador (incluso sin https://) -> /envivo especificando creador debe conectar al usuario NUEVO
     const creadorId = rCrear.json.creadores[0].id;
     const rEditCrear = await reqJson(baseUrl, "PUT", `/api/dj/creadores/${creadorId}`, {
       headers: { Cookie: cookie },
@@ -575,18 +576,162 @@ function abrirStreamHttp(baseUrl, ruta) {
     assert.strictEqual(rEditCrear.status, 200);
     assert.strictEqual(rEditCrear.json.creadores[0].twitchUsuario, "trini_nuevo_user");
 
-    const rEnvivo2 = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
-      body: envivoBody,
+    // Autocomplete (type 4) devuelve ambos streams controlados por el mismo usuario
+    const autoBody = JSON.stringify({
+      type: 4,
+      data: {
+        name: "envivo",
+        options: [
+          { name: "plataforma", value: "twitch" },
+          { name: "creador", value: "", focused: true }
+        ]
+      },
+      member: { user: { id: "998877665544332211" } }
+    });
+    const rAuto = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: autoBody,
       raw: true,
       headers: {
         "Content-Type": "application/json",
-        "x-signature-ed25519": firmarDiscord(envivoBody, ts1),
+        "x-signature-ed25519": firmarDiscord(autoBody, ts1),
+        "x-signature-timestamp": ts1
+      }
+    });
+    assert.strictEqual(rAuto.status, 200);
+    assert.strictEqual(rAuto.json.type, 8);
+    assert.strictEqual(rAuto.json.data.choices.length, 2, "Autocomplete debe listar ambos streams del mismo usuario");
+
+    // /envivo indicando creador específico -> conecta al usuario editado y publica aviso en el canal
+    const envivoTriniBody = JSON.stringify({
+      type: 2,
+      data: {
+        name: "envivo",
+        options: [
+          { name: "plataforma", value: "twitch" },
+          { name: "creador", value: creadorId },
+          { name: "titulo", value: "Unboxing álbumes" }
+        ]
+      },
+      member: { user: { id: "998877665544332211" } }
+    });
+    const rEnvivo2 = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: envivoTriniBody,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(envivoTriniBody, ts1),
         "x-signature-timestamp": ts1
       }
     });
     assert.strictEqual(rEnvivo2.status, 200);
     assert.ok(rEnvivo2.json.data.content.includes("Twitch (trini_nuevo_user)"), "/envivo debe conectar al usuario editado nuevo");
+    assert.strictEqual(rEnvivo2.json.data.flags, undefined, "/envivo debe mandar el aviso público en el canal");
     radioDemo.detenerLive("test");
+
+    // /streams -> devuelve panel interactivo efímero con botones ON para ambos creadores
+    const streamsBody = JSON.stringify({
+      type: 2,
+      data: { name: "streams" },
+      member: { user: { id: "998877665544332211" } }
+    });
+    const rStreams = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: streamsBody,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(streamsBody, ts1),
+        "x-signature-timestamp": ts1
+      }
+    });
+    assert.strictEqual(rStreams.status, 200);
+    assert.strictEqual(rStreams.json.data.flags, 64, "/streams debe ser efímero para quien controla");
+    const flatBtns = rStreams.json.data.components.flatMap((r) => r.components);
+    assert.ok(flatBtns.some((b) => b.custom_id === `kn_on:${micaId}:twitch`), "Panel /streams debe tener botón ON para Mica");
+
+    // Botón ON (type 3) prende el stream de Mica; botón kn_announce manda aviso público; botón OFF apaga
+    const btnOnMica = JSON.stringify({
+      type: 3,
+      data: { custom_id: `kn_on:${micaId}:twitch`, component_type: 2 },
+      member: { user: { id: "998877665544332211" } }
+    });
+    const rBtnOn = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: btnOnMica,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(btnOnMica, ts1),
+        "x-signature-timestamp": ts1
+      }
+    });
+    assert.strictEqual(rBtnOn.status, 200);
+    assert.strictEqual(rBtnOn.json.type, 7, "Botón ON debe actualizar el panel in-place");
+    assert.ok(rBtnOn.json.data.content.includes("Mica"), "Debe confirmar conexión de Mica");
+    const annBtn = rBtnOn.json.data.components.flatMap((r) => r.components).find((b) => String(b.custom_id || "").startsWith("kn_announce"));
+    assert.ok(annBtn, "Al prender un stream debe aparecer el botón de mandar aviso");
+
+    const btnAnnounce = JSON.stringify({
+      type: 3,
+      data: { custom_id: annBtn.custom_id, component_type: 2 },
+      member: { user: { id: "998877665544332211" } }
+    });
+    const rAnn = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: btnAnnounce,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(btnAnnounce, ts1),
+        "x-signature-timestamp": ts1
+      }
+    });
+    assert.strictEqual(rAnn.status, 200);
+    assert.strictEqual(rAnn.json.type, 4);
+    assert.strictEqual(rAnn.json.data.flags, undefined, "Botón avisar debe publicar aviso visible en el canal");
+    assert.ok(rAnn.json.data.content.includes("EN VIVO AHORA") && rAnn.json.data.content.includes("Mica"));
+
+    // Usuario no autorizado NO puede usar botones ON/OFF
+    const btnIntruso = JSON.stringify({
+      type: 3,
+      data: { custom_id: "kn_off", component_type: 2 },
+      member: { user: { id: "111111111111111111" } }
+    });
+    const rIntruso = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: btnIntruso,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(btnIntruso, ts1),
+        "x-signature-timestamp": ts1
+      }
+    });
+    assert.strictEqual(rIntruso.status, 200);
+    assert.strictEqual(rIntruso.json.data.flags, 64);
+    assert.ok(/No tenés permisos/i.test(rIntruso.json.data.content));
+
+    // Configurar Admin de Discord -> puede controlar y apagar streams de cualquier creador aunque tenga otro ID
+    const rAdmCfg = await reqJson(baseUrl, "PUT", "/api/dj/discord/config", {
+      headers: { Cookie: cookie },
+      body: { discordAdminIds: "777777777777777777" }
+    });
+    assert.strictEqual(rAdmCfg.status, 200);
+    assert.deepStrictEqual(rAdmCfg.json.discordAdminIds, ["777777777777777777"]);
+
+    const btnOffAdmin = JSON.stringify({
+      type: 3,
+      data: { custom_id: "kn_off", component_type: 2 },
+      member: { user: { id: "777777777777777777" } }
+    });
+    const rOffAdmin = await reqJson(baseUrl, "POST", "/api/discord/interactions", {
+      body: btnOffAdmin,
+      raw: true,
+      headers: {
+        "Content-Type": "application/json",
+        "x-signature-ed25519": firmarDiscord(btnOffAdmin, ts1),
+        "x-signature-timestamp": ts1
+      }
+    });
+    assert.strictEqual(rOffAdmin.status, 200);
+    assert.strictEqual(rOffAdmin.json.type, 7);
+    assert.strictEqual(radioDemo.estado().alAire.liveActivo, null, "Admin de Discord debe poder apagar cualquier live");
 
     // ── 13. Fade in / Fade out entre canciones y playlists ──
     const rFadeGet0 = await reqJson(baseUrl, "GET", "/api/dj/audio-config", { headers: { Cookie: cookie } });

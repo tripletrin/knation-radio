@@ -1051,6 +1051,12 @@
     ];
     pills.innerHTML = items.map(([k, ok]) => `<span class="tag ${ok ? "tag-ok" : ""}">${k}: ${ok ? "OK" : "Falta"}</span>`).join("");
 
+    const admInp = $("discordAdminIds");
+    if (admInp && document.activeElement !== admInp) {
+      const admList = (state.creadores && state.creadores.discordAdminIds) || [];
+      admInp.value = admList.join(", ");
+    }
+
     const cont = $("creadoresLista");
     cont.innerHTML = "";
     if (!lista.length) {
@@ -1683,6 +1689,21 @@
         await navigator.clipboard.writeText($("discordEndpointUrl").textContent);
         toast("URL copiada");
       } catch { toast("Copiala manualmente desde el recuadro"); }
+    });
+
+    $("btnGuardarAdminsDiscord").addEventListener("click", async () => {
+      const btn = $("btnGuardarAdminsDiscord");
+      btn.disabled = true;
+      try {
+        const raw = ($("discordAdminIds").value || "").trim();
+        state.creadores = await api("/api/dj/discord/config", {
+          method: "PUT",
+          body: JSON.stringify({ discordAdminIds: raw })
+        });
+        renderCreadores();
+        toast("Admins de Discord guardados");
+      } catch (err) { toast(err.message, "err"); }
+      finally { btn.disabled = false; }
     });
 
     $("btnRegistrarDiscord").addEventListener("click", async () => {
