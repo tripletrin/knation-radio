@@ -126,6 +126,13 @@ function abrirStreamHttp(baseUrl, ruta) {
     const rJs = await reqJson(baseUrl, "GET", "/dj/dj.js");
     assert.strictEqual(rJs.status, 200);
 
+    const rOgRv = await reqJson(baseUrl, "GET", "/og-bandas/red-velvet.jpg");
+    assert.strictEqual(rOgRv.status, 200, "/og-bandas/red-velvet.jpg debe responder 200");
+    assert.ok(String(rOgRv.headers["content-type"] || "").includes("image/jpeg"));
+    assert.strictEqual(rOgRv.headers["x-robots-tag"], undefined, "/og-bandas no debe llevar noindex para crawlers de WhatsApp/IG");
+    const rOgDef = await reqJson(baseUrl, "GET", "/og-bandas/knation-default.jpg");
+    assert.strictEqual(rOgDef.status, 200, "/og-bandas/knation-default.jpg debe responder 200");
+
     const rWidget = await reqJson(baseUrl, "GET", "/replicaradio/radio-replica.js");
     assert.strictEqual(rWidget.status, 200);
     assert.ok(!rWidget.text.includes("/api/public/replicaradio/dj"), "radio-replica.js no debe llamar a ruta DJ pública");

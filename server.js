@@ -70,15 +70,25 @@ function aplicarCors(req, res) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 }
 
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
-  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  if (!req.path.startsWith("/og-bandas/")) {
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  }
   next();
 });
+
+app.use("/og-bandas", express.static(path.join(PUBLICO, "og-bandas"), {
+  maxAge: "7d",
+  setHeaders(res) {
+    res.setHeader("Cache-Control", "public, max-age=604800");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  }
+}));
 
 app.get("/health", (_req, res) => {
   res.json({ ok: true, servicio: "knation-radio" });
